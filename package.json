@@ -1,25 +1,64 @@
 {
   "name": "insource",
+  "version": "0.1.0",
   "private": true,
-  "version": "0.0.0",
   "type": "module",
-  "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "lint": "oxlint",
-    "preview": "vite preview"
+  "workspaces": [
+    "frontend",
+    "backend",
+    "shared"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
   },
-  "dependencies": {
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+  "scripts": {
+    "dev": "concurrently -k \"npm:dev:frontend\" \"npm:dev:backend\" \"npm:dev:worker\"",
+    "dev:frontend": "npm run dev -w frontend",
+    "dev:backend": "npm run dev -w backend",
+    "dev:worker": "npm run dev:worker -w backend",
+    "build": "npm run build -w shared && npm run build -w backend && npm run build -w frontend",
+    "typecheck": "npm run typecheck --workspaces",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "migrate": "npm run migrate -w backend",
+    "queue:test": "npm run queue:test -w backend",
+    "verify:compose": "node --env-file=.env scripts/verify-compose.mjs",
+    "bootstrap:admin": "npm run bootstrap:admin -w backend",
+    "test:identity": "vitest run --config vitest.identity.config.ts",
+    "setup:identity-test": "node scripts/setup-identity-test-env.mjs",
+    "verify:identity": "node --env-file=.test-runtime/stage2.env scripts/verify-identity.mjs",
+    "test:organizations": "vitest run --config vitest.identity.config.ts backend/src/organizations.identity-test.ts",
+    "verify:organizations": "node --env-file=.test-runtime/stage2.env scripts/verify-organizations.mjs",
+    "test:tickets": "vitest run --config vitest.identity.config.ts backend/src/tickets.identity-test.ts backend/src/ticket-storage.identity-test.ts",
+    "verify:tickets": "node --env-file=.test-runtime/stage2.env scripts/verify-tickets.mjs",
+    "test:chat": "vitest run --config vitest.identity.config.ts backend/src/chat.identity-test.ts",
+    "verify:chat": "node --env-file=.test-runtime/stage2.env scripts/verify-chat.mjs",
+    "test:chat:browser": "playwright test --config playwright.config.ts chat.spec.mjs",
+    "setup:notification-test": "node --env-file=.test-runtime/stage2.env scripts/setup-notification-test-db.mjs",
+    "test:notifications": "vitest run --config vitest.identity.config.ts backend/src/notifications.identity-test.ts",
+    "verify:notifications": "node --env-file=.test-runtime/stage2.env scripts/verify-notifications.mjs",
+    "test:notifications:browser": "playwright test --config playwright.config.ts notifications.spec.mjs",
+    "notifications:retry": "npm run notifications:retry -w backend --",
+    "setup:subscription-test": "node --env-file=.test-runtime/stage2.env scripts/setup-subscription-test-db.mjs",
+    "test:subscriptions": "vitest run --config vitest.identity.config.ts backend/src/subscriptions.identity-test.ts",
+    "verify:subscriptions": "node --env-file=.test-runtime/stage2.env scripts/verify-subscriptions.mjs",
+    "test:subscriptions:browser": "playwright test --config playwright.config.ts subscriptions.spec.mjs"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
     "@types/node": "^24.19.2",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.1.2",
-    "oxlint": "^1.90.0",
-    "typescript": "~7.0.2",
-    "vite": "^8.3.6"
+    "concurrently": "^9.2.1",
+    "eslint": "^10.15.0",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "globals": "^16.5.0",
+    "prettier": "^3.6.2",
+    "tsx": "^4.20.6",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.48.0",
+    "vitest": "5.1.1"
   }
 }

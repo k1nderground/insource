@@ -1,0 +1,145 @@
+name: insource
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: infrastructure/docker/Dockerfile.backend
+    target: development
+  env_file: ${INSOURCE_ENV_FILE:-.env}
+  environment: &backend-env
+    HOST: 0.0.0.0
+    PORT: 3000
+    MYSQL_HOST: mysql
+    MYSQL_PORT: 3306
+    REDIS_URL: redis://:${REDIS_PASSWORD:?Run setup-env}@redis:6379/0
+    STORAGE_ROOT: /app/backend/storage
+    SMTP_HOST: ${COMPOSE_SMTP_HOST:-mailpit}
+    SMTP_PORT: ${COMPOSE_SMTP_PORT:-1025}
+  init: true
+  stop_grace_period: 20s
+services:
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      [
+        '127.0.0.1:${MAILPIT_PUBLISHED_PORT:-8025}:8025',
+        '127.0.0.1:${SMTP_PUBLISHED_PORT:-1025}:1025',
+      ]
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?Run setup-env}
+      MYSQL_USER: ${MYSQL_USER:?Run setup-env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run setup-env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run setup-env}
+      TZ: UTC
+    command:
+      [
+        '--character-set-server=utf8mb4',
+        '--collation-server=utf8mb4_0900_ai_ci',
+        '--default-time-zone=+00:00',
+      ]
+    ports: ['127.0.0.1:${MYSQL_PUBLISHED_PORT:-3306}:3306']
+    volumes: ['mysql_data:/var/lib/mysql']
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'MYSQL_PWD="$$MYSQL_PASSWORD" mysql -h 127.0.0.1 -u "$$MYSQL_USER" -D "$$MYSQL_DATABASE" -e "SELECT 1" >/dev/null',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  redis:
+    image: redis:7.4-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run setup-env}
+    command:
+      [
+        'sh',
+        '-c',
+        'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory-policy noeviction',
+      ]
+    ports: ['127.0.0.1:${REDIS_PUBLISHED_PORT:-6379}:6379']
+    volumes: ['redis_data:/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *backend
+    command: ['npx', 'tsx', 'src/database/migrate-cli.ts']
+    depends_on:
+      mysql: { condition: service_healthy }
+  backend:
+    <<: *backend
+    ports: ['127.0.0.1:${BACKEND_PUBLISHED_PORT:-3000}:3000']
+    volumes: ['file_data:/app/backend/storage', './backend/src:/app/backend/src:ro']
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          'fetch("http://127.0.0.1:3000/api/v1/health/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  worker:
+    <<: *backend
+    command: ['npx', 'tsx', 'watch', 'src/worker.ts']
+    volumes: ['file_data:/app/backend/storage', './backend/src:/app/backend/src:ro']
+    depends_on:
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+  frontend:
+    networks:
+      default:
+        ipv4_address: ${NGINX_PRIVATE_IP:-172.28.10.10}
+    init: true
+    stop_grace_period: 20s
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          'fetch("http://127.0.0.1:5173/").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.frontend
+      target: development
+      args:
+        VITE_WS_PATH: ${WS_PATH:-/socket.io}
+    environment:
+      VITE_WS_PATH: ${WS_PATH:-/socket.io}
+      DEV_API_TARGET: http://backend:3000
+      VITE_API_BASE_URL: /api/v1
+    ports: ['127.0.0.1:${FRONTEND_PUBLISHED_PORT:-5173}:5173']
+    volumes: ['./frontend/src:/app/frontend/src:ro']
+    depends_on:
+      backend: { condition: service_healthy }
+volumes:
+  mysql_data:
+  redis_data:
+  file_data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${DOCKER_SUBNET:-172.28.10.0/24}

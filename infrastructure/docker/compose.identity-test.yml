@@ -1,0 +1,6 @@
+# Optional test-only loopback access for the host Vitest runner. Never needed by deployment.
+services:
+  mysql:
+    ports: !override ['127.0.0.1:${MYSQL_PUBLISHED_PORT:-3318}:3306']
+  redis:
+    ports: !override ['127.0.0.1:${REDIS_PUBLISHED_PORT:-6391}:6379']

@@ -1,0 +1,280 @@
+:root {
+  font-family: Inter, system-ui, sans-serif;
+  color: #18312e;
+  background: #f3f6f5;
+  font-synthesis: none;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 760px;
+  margin: 10vh auto;
+  padding: 24px;
+}
+h1 {
+  font-size: 56px;
+  letter-spacing: -2px;
+  margin: 12px 0;
+}
+h2 {
+  font-size: 20px;
+}
+section {
+  background: white;
+  padding: 24px;
+  border: 1px solid #dce6e2;
+  border-radius: 12px;
+  margin-top: 32px;
+}
+.eyebrow {
+  color: #50756b;
+}
+.status {
+  display: inline-block;
+  margin-left: 16px;
+  color: #9e3d30;
+}
+.status.ok {
+  color: #177557;
+}
+
+.identity {
+  max-width: 540px;
+  margin: 5vh auto;
+}
+.identity h1 {
+  font-size: 30px;
+  letter-spacing: -0.8px;
+}
+.brand {
+  font-size: 24px;
+  font-weight: 750;
+  text-decoration: none;
+  color: #18312e;
+}
+a {
+  color: #176d58;
+}
+form {
+  margin: 22px 0;
+}
+label {
+  display: grid;
+  gap: 7px;
+  margin: 16px 0;
+  font-weight: 550;
+}
+input {
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid #b8cec5;
+  border-radius: 7px;
+  padding: 12px;
+  font: inherit;
+  color: inherit;
+  background: white;
+}
+input:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid #72b6a0;
+  outline-offset: 3px;
+}
+button {
+  border: 0;
+  border-radius: 7px;
+  background: #176d58;
+  color: white;
+  padding: 12px 20px;
+  font: inherit;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+fieldset {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.hint,
+small {
+  color: #536c64;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.links,
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 22px;
+  font-size: 14px;
+}
+[role='alert'] {
+  color: #9e3d30;
+}
+[role='status'],
+.notice {
+  background: #eaf4ef;
+  padding: 12px;
+  border-radius: 7px;
+}
+.secondary {
+  background: #e8efeb;
+  color: #18312e;
+}
+@media (max-width: 600px) {
+  .identity {
+    margin: 16px auto;
+    padding: 16px;
+  }
+  section {
+    padding: 20px;
+  }
+  h1 {
+    font-size: 40px;
+  }
+}
+select,
+textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #b8cec5;
+  border-radius: 7px;
+  font: inherit;
+}
+input[type='checkbox'] {
+  width: auto;
+  justify-self: start;
+}
+article {
+  border-top: 1px solid #dce6e2;
+  padding: 16px 0;
+  overflow-wrap: anywhere;
+}
+button {
+  margin: 4px 4px 4px 0;
+}
+.ticket-description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.overdue {
+  color: #9e3d30;
+  font-weight: 650;
+}
+.ticket-chat {
+  margin: 24px 0;
+  min-width: 0;
+}
+.chat-history {
+  max-height: 560px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border: 1px solid #dce6e2;
+  border-radius: 12px;
+}
+.chat-message {
+  margin: 10px 0;
+  padding: 14px;
+  border: 0;
+  border-radius: 12px;
+  background: #f0f4f3;
+  max-width: 92%;
+}
+.chat-own {
+  margin-left: auto;
+  background: #e1f3eb;
+}
+.chat-system {
+  background: #f5f2e6;
+  max-width: 100%;
+}
+.chat-message time {
+  display: block;
+  font-size: 0.8rem;
+  color: #536860;
+}
+.chat-message button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ticket-chat textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+@media (max-width: 600px) {
+  .chat-message {
+    max-width: 100%;
+  }
+  .chat-history {
+    max-height: 420px;
+  }
+}
+.notification-bell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  text-decoration: none;
+}
+.notification-count {
+  border-radius: 20px;
+  background: #146b56;
+  color: #fff;
+  padding: 2px 9px;
+  min-width: 28px;
+  text-align: center;
+}
+.notification-unread {
+  border-left: 4px solid #16745e;
+  padding-left: 14px;
+  background: #eef8f3;
+}
+.notification-read {
+  padding-left: 18px;
+}
+.unread-mark {
+  color: #146b56;
+  font-size: 0.85rem;
+}
+.notification-unread time,
+.notification-read time {
+  display: block;
+  color: #536860;
+  font-size: 0.85rem;
+  margin: 6px 0;
+}
+.notification-filters {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.notification-filters label {
+  flex: 1;
+  min-width: 160px;
+}
+
+.billing-card {
+  padding: 1rem;
+  border: 1px solid #d8e5e1;
+  border-radius: 0.75rem;
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+}
+.billing-history pre,
+.billing-json {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.billing-history {
+  padding-inline-start: 1.25rem;
+}

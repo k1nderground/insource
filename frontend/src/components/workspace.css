@@ -1,0 +1,611 @@
+.workspace {
+  --surface: #fff;
+  --canvas: #f3f6f5;
+  --sidebar: #edf4f0;
+  --line: #dce6e2;
+  --accent: #176d58;
+  --ink: #18312e;
+  --muted: #536c64;
+  --selected: #deeee6;
+  --header-height: 64px;
+  --nav-width: 224px;
+  display: grid;
+  grid-template: auto 1fr / var(--nav-width) minmax(0, 1fr);
+  min-height: 100dvh;
+  background: var(--canvas);
+}
+
+.workspace-skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 20;
+  padding: 10px 14px;
+  background: white;
+  border-radius: 6px;
+  translate: 0 -150%;
+}
+.workspace-skip:focus {
+  translate: 0;
+}
+.workspace-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  min-height: var(--header-height);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 28px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.workspace-brand,
+.workspace-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.workspace-brand {
+  font-size: 22px;
+  font-weight: 760;
+  letter-spacing: -0.65px;
+}
+.workspace-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: white;
+  font-size: 17px;
+  font-weight: 750;
+}
+.workspace-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  min-width: 0;
+}
+.workspace-account,
+.workspace-tools .notification-bell {
+  box-sizing: border-box;
+  min-height: 42px;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.workspace-account span {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workspace-account:hover,
+.workspace-tools .notification-bell:hover,
+.workspace-account[aria-current] {
+  background: var(--selected);
+}
+.workspace-tools .notification-count {
+  min-width: 20px;
+  box-sizing: border-box;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.workspace-sidebar {
+  position: sticky;
+  top: var(--header-height);
+  height: calc(100dvh - var(--header-height));
+  overflow: auto;
+  box-sizing: border-box;
+  align-self: start;
+  padding: 22px 14px;
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+}
+.workspace .workspace-nav {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  margin: 0;
+}
+.workspace-nav a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 7px;
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 600;
+}
+.workspace-nav svg,
+.workspace-account svg {
+  flex: none;
+  color: var(--accent);
+}
+.workspace-nav a:hover,
+.workspace-nav a[aria-current] {
+  background: var(--selected);
+}
+.workspace-nav a[aria-current] {
+  color: var(--accent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.workspace .workspace-menu-button,
+.workspace-drawer {
+  display: none;
+}
+
+.workspace-main {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 28px clamp(20px, 3vw, 48px) 48px;
+  scroll-margin-top: var(--header-height);
+}
+.workspace-wide {
+  max-width: 1540px;
+}
+.workspace-form .workspace-content {
+  max-width: 680px;
+}
+.workspace-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+  margin: 0 0 20px;
+  padding-bottom: 17px;
+  border-bottom: 1px solid var(--line);
+}
+.workspace-heading h1 {
+  margin: 0;
+  font-size: clamp(26px, 3vw, 36px);
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.workspace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.workspace-content {
+  min-width: 0;
+  padding: clamp(16px, 2.5vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.workspace-content > :first-child {
+  margin-top: 0;
+}
+.workspace-content > :last-child {
+  margin-bottom: 0;
+}
+.workspace-content h2 {
+  margin: 1.3em 0 0.65em;
+}
+.workspace-content h3 {
+  margin-bottom: 8px;
+}
+.workspace-content form {
+  max-width: 740px;
+}
+.workspace-content :is(input, select, textarea) {
+  min-width: 0;
+}
+.workspace-content label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.workspace-content nav {
+  align-items: center;
+}
+.workspace-content canvas {
+  max-width: 100%;
+  height: auto;
+}
+.workspace-content button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.workspace-content :is(select, textarea):focus-visible,
+.workspace-content summary:focus-visible {
+  outline: 3px solid #72b6a0;
+  outline-offset: 3px;
+}
+.workspace-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+  padding: 0 14px;
+  background: var(--accent);
+  color: white;
+  border-radius: 7px;
+  text-decoration: none;
+  font-weight: 650;
+}
+.workspace-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 14px;
+  padding: 0;
+  list-style: none;
+}
+.workspace-tile {
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  background: var(--canvas);
+}
+.workspace-tile h2,
+.workspace-tile h3 {
+  margin: 0 0 8px;
+}
+.workspace-tile p {
+  margin: 6px 0;
+}
+.workspace-tag {
+  display: inline-block;
+  max-width: 100%;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--sidebar);
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+.workspace-profile {
+  display: grid;
+  gap: 18px;
+}
+.workspace-profile-lead {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.workspace-profile-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--selected);
+  font-size: 23px;
+  font-weight: 700;
+}
+.workspace-profile-lead h2,
+.workspace-profile-lead p {
+  margin: 0 0 5px;
+}
+.workspace-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+.workspace-details div {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.workspace-details dt {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.workspace-details dd {
+  margin: 5px 0 0;
+}
+.workspace-content details > summary {
+  cursor: pointer;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--accent);
+  font-weight: 650;
+  padding: 7px 0;
+}
+
+@media (max-width: 760px) {
+  .workspace {
+    display: block;
+    --header-height: 56px;
+  }
+  .workspace-sidebar {
+    display: none;
+  }
+  .workspace-header {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .workspace-brand {
+    font-size: 19px;
+    gap: 7px;
+  }
+  .workspace-mark {
+    display: none;
+  }
+  .workspace-tools {
+    gap: 2px;
+  }
+  .workspace-tools .notification-bell > span:not(.notification-count),
+  .workspace-account span {
+    display: none;
+  }
+  .workspace-account,
+  .workspace-tools .notification-bell {
+    min-height: 44px;
+    padding: 4px 7px;
+  }
+  .workspace .workspace-menu-button {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    padding: 0;
+    margin: 0;
+    color: var(--ink);
+    background: var(--sidebar);
+  }
+  .workspace-drawer[open] {
+    display: block;
+    position: fixed;
+    inset: 0 auto 0 0;
+    box-sizing: border-box;
+    height: 100dvh;
+    max-height: 100dvh;
+    max-width: min(320px, 88vw);
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: var(--sidebar);
+    color: var(--ink);
+  }
+  .workspace-drawer::backdrop {
+    background: rgb(24 49 46 / 38%);
+  }
+  .workspace-drawer-inner {
+    padding: 14px;
+    min-height: 100%;
+    box-sizing: border-box;
+  }
+  .workspace-drawer-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px 14px 12px;
+    font-size: 21px;
+  }
+  .workspace-main {
+    padding: 18px 12px 32px;
+  }
+  .workspace-heading {
+    margin-bottom: 12px;
+    padding-bottom: 12px;
+  }
+}
+
+.workspace-content .ticket-views {
+  margin: 0 0 10px;
+  gap: 6px;
+}
+.ticket-views button {
+  margin: 0;
+  padding: 9px 14px;
+}
+.ticket-views [aria-pressed='true'] {
+  background: var(--accent);
+  color: #fff;
+}
+.workspace-content .ticket-query {
+  max-width: none;
+  margin: 0 0 18px;
+}
+.ticket-search {
+  display: grid;
+  grid-template-columns: minmax(0, 460px) auto;
+  justify-content: start;
+  align-items: end;
+  gap: 8px;
+}
+.ticket-search label,
+.ticket-search button {
+  margin: 0;
+}
+.ticket-filters {
+  margin-top: 10px;
+}
+.ticket-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 0 14px;
+  align-items: end;
+}
+.ticket-table {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 0.9rem;
+  text-align: left;
+}
+.ticket-table th,
+.ticket-table td {
+  padding: 13px 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.ticket-table th {
+  background: var(--sidebar);
+  color: var(--ink);
+  font-size: 0.82rem;
+}
+.ticket-table th:first-child {
+  width: 24%;
+  border-radius: 6px 0 0 0;
+}
+.ticket-table th:last-child {
+  border-radius: 0 6px 0 0;
+}
+.ticket-table td {
+  vertical-align: top;
+}
+.ticket-table tbody tr:hover {
+  background: var(--canvas);
+}
+.ticket-table td:first-child a {
+  font-weight: 700;
+}
+.ticket-table small {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.79rem;
+}
+.ticket-table .overdue {
+  color: #9e3d30;
+}
+.ticket-cell-label {
+  display: none;
+}
+@media (max-width: 1000px) {
+  .ticket-table,
+  .ticket-table tbody {
+    display: block;
+  }
+  .ticket-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .ticket-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    margin-bottom: 10px;
+  }
+  .ticket-table td {
+    padding: 0;
+    border: 0;
+  }
+  .ticket-table td:first-child {
+    grid-column: 1 / -1;
+  }
+  .ticket-cell-label {
+    display: block;
+    margin-bottom: 3px;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+}
+
+.workspace-content .workspace-panel {
+  margin: 20px 0 0;
+  padding: clamp(14px, 2vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.workspace-panel > h2:first-child {
+  margin-top: 0;
+}
+.workspace-intro > h2 {
+  margin-top: 0;
+}
+.workspace-intro .workspace-tile {
+  display: grid;
+  gap: 7px;
+  min-height: 76px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.workspace-intro .workspace-tile svg,
+.workspace-tile > svg {
+  color: var(--accent);
+}
+.workspace-intro .workspace-tile span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.workspace-intro .workspace-tile:hover {
+  border-color: var(--accent);
+}
+.workspace-content [id] {
+  scroll-margin-top: calc(var(--header-height) + 10px);
+}
+.workspace .workspace-section-nav {
+  gap: 8px;
+  padding: 8px;
+  background: var(--sidebar);
+  border-radius: 8px;
+}
+.workspace-section-nav a {
+  padding: 7px 9px;
+  border-radius: 6px;
+}
+.workspace-section-nav a:hover {
+  background: var(--selected);
+}
+
+body:has(.workspace-drawer[open]) {
+  overflow: hidden;
+}
+.tariff-grid li {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  justify-items: start;
+  min-width: 0;
+  gap: 12px;
+}
+.tariff-grid .billing-card {
+  width: 100%;
+  margin: 0;
+  box-sizing: border-box;
+  background: var(--canvas);
+}
+.tariff-grid .billing-card h2 {
+  margin-top: 0;
+}
+.ticket-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.workspace-content .ticket-overview .workspace-panel {
+  margin: 0;
+  background: var(--canvas);
+}
+.ticket-properties .workspace-actions {
+  margin-bottom: 12px;
+}
+@media (max-width: 1000px) {
+  .ticket-overview {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+}

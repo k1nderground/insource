@@ -1,0 +1,41 @@
+{
+  "name": "@insource/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file=../.env src/server.ts",
+    "dev:worker": "tsx watch --env-file=../.env src/worker.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.check.json --noEmit",
+    "start": "node --env-file=../.env dist/server.js",
+    "start:worker": "node --env-file=../.env dist/worker.js",
+    "migrate": "tsx --env-file=../.env src/database/migrate-cli.ts",
+    "queue:test": "tsx --env-file=../.env src/jobs/smoke-cli.ts",
+    "bootstrap:admin": "tsx --env-file=../.env src/bootstrap-admin.ts",
+    "notifications:retry": "tsx --env-file=../.env src/notifications-retry.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/cors": "^11.0.0",
+    "@fastify/helmet": "^13.0.0",
+    "@fastify/multipart": "^10.1.9",
+    "@fastify/rate-limit": "^10.0.0",
+    "@insource/shared": "*",
+    "argon2": "^0.45.2",
+    "bullmq": "^5.81.6",
+    "fastify": "^5.12.8",
+    "file-type": "^21.0.0",
+    "ioredis": "^5.8.0",
+    "mysql2": "^3.15.0",
+    "nodemailer": "^10.6.1",
+    "pino": "^10.1.0",
+    "socket.io": "^4.8.1",
+    "zxcvbn": "^4.4.2"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2",
+    "@types/zxcvbn": "^4.4.5",
+    "socket.io-client": "^4.8.1"
+  }
+}

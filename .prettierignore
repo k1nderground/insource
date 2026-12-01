@@ -1,0 +1,10 @@
+node_modules
+**/dist
+package-lock.json
+insource_schema.sql
+.env
+.test-runtime
+coverage
+
+# User-authored specification is a reference, not generated application prose.
+ТехническоеЗадание.md

@@ -1,0 +1,37 @@
+# Deployment template: supply TLS termination, backups and a secret manager before production.
+services:
+  mysql:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  backend:
+    ports: !reset []
+    build: { target: production }
+    command: ['node', 'dist/server.js']
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY_CIDRS: ${NGINX_PRIVATE_IP:-172.28.10.10}/32
+      AUTH_APP_URL: ${AUTH_PRODUCTION_APP_URL:-http://localhost:8080}
+    volumes: !override ['file_data:/app/backend/storage']
+    restart: unless-stopped
+  worker:
+    build: { target: production }
+    command: ['node', 'dist/worker.js']
+    environment:
+      NODE_ENV: production
+      AUTH_APP_URL: ${AUTH_PRODUCTION_APP_URL:-http://localhost:8080}
+    volumes: !override ['file_data:/app/backend/storage']
+    restart: unless-stopped
+  migrate:
+    environment:
+      NODE_ENV: production
+      AUTH_APP_URL: ${AUTH_PRODUCTION_APP_URL:-http://localhost:8080}
+    build: { target: production }
+    command: ['node', 'dist/database/migrate-cli.js']
+  frontend:
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q --spider http://127.0.0.1/api/v1/health/ready']
+    build: { target: production }
+    volumes: !reset []
+    ports: !override ['127.0.0.1:${NGINX_PUBLISHED_PORT:-8080}:80']
+    restart: unless-stopped
