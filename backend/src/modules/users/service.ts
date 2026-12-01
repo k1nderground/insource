@@ -153,6 +153,46 @@ export class UsersService {
       return { id: user.public_id };
     });
   }
+  async createSupport(email: string, tx: PoolConnection) {
+    return this.createPending(email, 'PLATFORM_SUPPORT', tx);
+  }
+
+  async administrativeState(
+    user: UserRecord,
+    target: 'ACTIVE' | 'BLOCKED' | 'DELETED',
+    actorId: string,
+    reason: string,
+    tx: PoolConnection,
+  ) {
+    if (
+      user.role === 'PLATFORM_ADMIN' ||
+      user.id === actorId ||
+      (user.role === 'ORG_DIRECTOR' && target === 'DELETED')
+    )
+      throw new AppError(409, 'ADMIN_STATE_FORBIDDEN', 'This account cannot be changed here');
+    if (user.status === target) return false;
+    if (
+      user.status === 'DELETED' ||
+      (target === 'ACTIVE' && user.status !== 'BLOCKED') ||
+      (target === 'BLOCKED' && user.status !== 'ACTIVE')
+    )
+      throw new AppError(409, 'INVALID_ACCOUNT_STATE', 'Invalid account state transition');
+
+    await tx.execute(
+      `UPDATE users SET status=?,blocked_reason=?,blocked_by=?,blocked_at=IF(?='BLOCKED',UTC_TIMESTAMP(3),NULL),
+       deleted_reason=?,deleted_at=IF(?='DELETED',UTC_TIMESTAMP(3),NULL) WHERE id=?`,
+      [
+        target,
+        target === 'BLOCKED' ? reason : null,
+        target === 'BLOCKED' ? actorId : null,
+        target,
+        target === 'DELETED' ? reason : null,
+        target,
+        user.id,
+      ],
+    );
+    return true;
+  }
   // Called only by future administration through a public contract; no HTTP endpoint yet.
   async block(id: string, reason: string) {
     if (!reason.trim() || reason.length > 1000)

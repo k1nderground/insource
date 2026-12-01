@@ -100,3 +100,29 @@ export async function billingAuditHistory(
   );
   return rows;
 }
+
+export async function appendAdminAudit(
+  tx: PoolConnection,
+  action: string,
+  actor: { id: string | null; role: Role },
+  entity: { type: string; id: string; organizationId?: string },
+  reason: string,
+  before: unknown = null,
+  after: unknown = null,
+) {
+  if (!action.startsWith('admin.')) throw new Error('Invalid administrative audit');
+  await tx.execute(
+    'INSERT INTO audit_logs(actor_user_id,actor_role_snapshot,organization_id,action_key,entity_type,entity_id,reason,old_values,new_values) VALUES(?,?,?,?,?,?,?,?,?)',
+    [
+      actor.id,
+      actor.role,
+      entity.organizationId ?? null,
+      action,
+      entity.type,
+      entity.id,
+      reason,
+      JSON.stringify(before),
+      JSON.stringify(after),
+    ],
+  );
+}

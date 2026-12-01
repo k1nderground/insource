@@ -1,3 +1,4 @@
+import { useBranding } from '../features/BrandingProvider';
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -77,6 +78,7 @@ export function WorkspaceLayout({
   variant?: 'default' | 'wide' | 'form';
 }) {
   const { user, loading } = useAuth();
+  const brand = useBranding();
   const { pathname } = useLocation();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -113,10 +115,10 @@ export function WorkspaceLayout({
           ...(system
             ? [
                 {
-                  path: '/billing/admin',
-                  label: 'Управление тарифами',
+                  path: '/admin',
+                  label: 'Администрирование',
                   icon: 'settings' as const,
-                  active: pathname.startsWith('/billing/admin'),
+                  active: pathname.startsWith('/admin') || pathname.startsWith('/billing/admin'),
                 },
               ]
             : []),
@@ -147,7 +149,7 @@ export function WorkspaceLayout({
           <span className="workspace-mark" aria-hidden="true">
             in
           </span>
-          <span>InSource</span>
+          <span className="workspace-brand-name">{brand}</span>
         </Link>
         <div className="workspace-tools">
           <NotificationBell />
@@ -184,7 +186,7 @@ export function WorkspaceLayout({
       >
         <div className="workspace-drawer-inner">
           <div className="workspace-drawer-heading">
-            <strong>InSource</strong>
+            <strong>{brand}</strong>
             <button
               type="button"
               className="workspace-menu-button"

@@ -39,6 +39,8 @@ export function createOrganizationRuntime(
     subscriptions = new SubscriptionsService(db, auth, tariffs, organizations),
     billingAdmin = new BillingAdministration(subscriptions);
   organizations.billing = subscriptions;
+  auth.organizationArchived = (user, tx) => organizations.archivedAccount(user, tx);
+  organizations.seedCategories = (org, tx) => categories.seedTemplates(org, tx);
   tariffs.onNotice = async (tx, tariffId, key, notice, details, actorId) => {
     for (const org of await subscriptions.tariffAudience(tariffId, tx))
       await billingAdmin.notice(tx, org, key + ':' + org, notice, details, actorId);

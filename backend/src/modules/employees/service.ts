@@ -33,6 +33,11 @@ export class EmployeesService {
       throw new AppError(409, 'ASSIGNEE_UNAVAILABLE', 'Active employee required');
     return seat.user_id;
   }
+  async archiveAudience(context: TenantContext, tx: PoolConnection) {
+    return (await this.repo.list(context, tx))
+      .filter((row) => row.employee_status === 'ACTIVE' || row.employee_status === 'DEACTIVATED')
+      .map((row) => String(row.user_id));
+  }
   async listWithin(context: TenantContext, tx: PoolConnection): Promise<EmployeeView[]> {
     const rows = await this.repo.list(context, tx);
     const summaries = await this.organizations.auth.users.summaries(

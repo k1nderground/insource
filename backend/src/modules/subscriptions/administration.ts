@@ -38,6 +38,8 @@ export class BillingAdministration {
       await s.tariffs.admin(actor, tx, true);
       await s.tariffs.lock(tx);
       const org = await s.organizations.billingTarget(orgId, tx);
+      if (org.status === 'ARCHIVED')
+        throw new AppError(409, 'ORGANIZATION_ARCHIVED', 'Archived organization is read-only');
       const op = await s.receipt(tx, 'admin:' + input.operationId, String(org.id), input);
       if (op.subscription_id) return;
       const row = await s.current(String(org.id), tx);
@@ -97,6 +99,92 @@ export class BillingAdministration {
       ]);
     });
   }
+  async freezeArchived(
+    org: string,
+    reason: string,
+    actor: AuthContext['user'],
+    tx: PoolConnection,
+    now: Date,
+  ) {
+    const s = this.subscriptions;
+    await s.settle(org, tx, now);
+    const current = await s.current(org, tx);
+    if (!current || current.trial_granted || !['ACTIVE', 'PAUSED'].includes(current.status)) return;
+    if (current.status === 'ACTIVE') {
+      const remaining = Math.max(0, Math.ceil((current.ends_at.getTime() - now.getTime()) / 1000));
+      await tx.execute(
+        "UPDATE subscriptions SET status='PAUSED',paused_at=COALESCE(paused_at,?),remaining_seconds=? WHERE id=?",
+        [now, remaining, current.id],
+      );
+      await s.history(
+        tx,
+        current,
+        'PAUSED',
+        { endsAt: current.ends_at },
+        { remainingSeconds: remaining },
+        reason,
+        actor,
+      );
+      return { remaining, version: String(current.tariff_version_id) };
+    }
+    return {
+      remaining: Number(current.remaining_seconds),
+      version: String(current.tariff_version_id),
+    };
+  }
+
+  private async resumePeriod(
+    org: string,
+    current: RowDataPacket,
+    now: Date,
+    reason: string,
+    actor: AuthContext['user'],
+    tx: PoolConnection,
+  ) {
+    const s = this.subscriptions;
+    const delta = now.getTime() - current.paused_at.getTime();
+    for (const row of (await s.rows(org, tx)).filter(
+      (r) => (r.is_current || r.status === 'ACTIVE') && r.starts_at >= current.starts_at,
+    )) {
+      await tx.execute(
+        "UPDATE subscriptions SET starts_at=IF(is_current=1,starts_at,TIMESTAMPADD(MICROSECOND,?,starts_at)),ends_at=TIMESTAMPADD(MICROSECOND,?,ends_at),status=IF(status='PAUSED','ACTIVE',status),remaining_seconds=NULL,paused_at=NULL WHERE id=?",
+        [delta * 1000, delta * 1000, row.id],
+      );
+    }
+    await s.history(
+      tx,
+      current,
+      'RESUMED',
+      { endsAt: current.ends_at },
+      {
+        endsAt: new Date(current.ends_at.getTime() + delta),
+      },
+      reason,
+      actor,
+    );
+  }
+
+  async resumeArchived(
+    org: string,
+    reason: string,
+    actor: AuthContext['user'],
+    tx: PoolConnection,
+    now: Date,
+  ) {
+    const s = this.subscriptions;
+    const current = await s.current(org, tx);
+    if (!current || current.status !== 'PAUSED' || (await s.pauseFor(org, tx))) return;
+    const [[global]] = await tx.query<RowDataPacket[]>(
+      "SELECT id FROM subscription_pauses WHERE pause_scope='GLOBAL' AND status='ACTIVE'",
+    );
+    if (global) {
+      await tx.execute(
+        'INSERT INTO subscription_pause_organizations(pause_id,organization_id,subscription_id,saved_remaining_seconds) VALUES(?,?,?,?)',
+        [global.id, org, current.id, current.remaining_seconds],
+      );
+    } else await this.resumePeriod(org, current, now, reason, actor, tx);
+  }
+
   async pause(
     actor: AuthContext,
     input: {
@@ -144,17 +232,21 @@ export class BillingAdministration {
             )[0]
           : (await Promise.all(ids.map((o) => s.current(String(o.id), tx)))).filter(
               (row): row is RowDataPacket =>
-                !!row && row.status === 'ACTIVE' && row.ends_at > new Date(),
+                !!row &&
+                ((row.status === 'ACTIVE' && row.ends_at > new Date()) || row.status === 'PAUSED'),
             );
       const now = new Date();
       for (const row of rows) {
-        const remaining = Math.max(0, Math.ceil((row.ends_at.getTime() - now.getTime()) / 1000));
+        const remaining =
+          row.status === 'PAUSED'
+            ? row.remaining_seconds
+            : Math.max(0, Math.ceil((row.ends_at.getTime() - now.getTime()) / 1000));
         await tx.execute(
           'INSERT INTO subscription_pause_organizations(pause_id,organization_id,subscription_id,saved_remaining_seconds) VALUES(?,?,?,?)',
           [r.insertId, row.organization_id, row.id, remaining],
         );
         await tx.execute(
-          "UPDATE subscriptions SET status='PAUSED',paused_at=?,remaining_seconds=? WHERE id=?",
+          "UPDATE subscriptions SET status='PAUSED',paused_at=COALESCE(paused_at,?),remaining_seconds=? WHERE id=?",
           [now, remaining, row.id],
         );
         await s.history(
@@ -208,24 +300,12 @@ export class BillingAdministration {
         const rows = await s.rows(String(a.organization_id), tx),
           current = rows.find((r) => String(r.id) === String(a.subscription_id));
         if (!current || current.status !== 'PAUSED') continue;
-        const delta = now.getTime() - current.paused_at.getTime();
-        for (const row of rows.filter(
-          (r) => (r.is_current || r.status === 'ACTIVE') && r.starts_at >= current.starts_at,
-        )) {
-          await tx.execute(
-            "UPDATE subscriptions SET starts_at=IF(is_current=1,starts_at,TIMESTAMPADD(MICROSECOND,?,starts_at)),ends_at=TIMESTAMPADD(MICROSECOND,?,ends_at),status=IF(status='PAUSED','ACTIVE',status),remaining_seconds=NULL,paused_at=NULL WHERE id=?",
-            [delta * 1000, delta * 1000, row.id],
-          );
-        }
-        await s.history(
+        const organization = await s.organizations.notificationTarget(
+          String(a.organization_id),
           tx,
-          current,
-          'RESUMED',
-          { endsAt: current.ends_at },
-          { endsAt: new Date(current.ends_at.getTime() + delta) },
-          reason,
-          actor.user,
         );
+        if (organization?.status === 'ARCHIVED') continue;
+        await this.resumePeriod(String(a.organization_id), current, now, reason, actor.user, tx);
         await this.notice(
           tx,
           String(a.organization_id),
@@ -267,6 +347,8 @@ export class BillingAdministration {
       await s.tariffs.admin(actor, tx, true);
       await s.tariffs.lock(tx);
       const org = await s.organizations.billingTarget(orgId, tx);
+      if (org.status === 'ARCHIVED')
+        throw new AppError(409, 'ORGANIZATION_ARCHIVED', 'Archived organization is read-only');
       const id = randomUUID();
       const state = new Date(input.startsAt) <= new Date() ? 'ACTIVE' : 'SCHEDULED';
       await tx.execute(
@@ -327,6 +409,8 @@ export class BillingAdministration {
       await s.tariffs.admin(actor, tx, true);
       await s.tariffs.lock(tx);
       const org = await s.organizations.billingTarget(orgId, tx);
+      if (org.status === 'ARCHIVED')
+        throw new AppError(409, 'ORGANIZATION_ARCHIVED', 'Archived organization is read-only');
       const [r] = await tx.execute<RowDataPacket[]>(
         'SELECT * FROM temporary_capabilities WHERE public_id=? AND organization_id=?',
         [id, org.id],

@@ -150,6 +150,10 @@ export const ticketQuerySchema = z
   .object({
     organizationId: z.uuid().optional(),
     platformReason: z.string().trim().min(10).max(1000).optional(),
+    clientId: z.uuid().optional(),
+    assigneeId: z.uuid().optional(),
+    createdFrom: z.iso.date().optional(),
+    createdTo: z.iso.date().optional(),
     page: z.coerce.number().int().min(1).max(1000000).default(1),
     pageSize: z.coerce.number().int().min(1).max(100).default(20),
     ticketType: z.enum(['ORGANIZATION', 'COMMON']).optional(),
@@ -175,7 +179,8 @@ export const ticketQuerySchema = z
     sort: z.enum(['created', 'deadline', 'priority']).default('created'),
     direction: z.enum(['asc', 'desc']).default('desc'),
   })
-  .strict();
+  .strict()
+  .refine((q) => !q.createdFrom || !q.createdTo || q.createdFrom <= q.createdTo);
 export type TicketQuery = z.infer<typeof ticketQuerySchema>;
 export type TicketCreate = z.infer<typeof ticketCreateSchema>;
 export type TicketPatch = z.infer<typeof ticketPatchSchema>;

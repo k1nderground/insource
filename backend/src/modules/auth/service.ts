@@ -1,3 +1,4 @@
+import { appendAdminAudit } from '../audit/index.js';
 import { AuthRepository } from './repository.js';
 import { appendIdentityAudit } from '../audit/index.js';
 import { resolveTenant } from '../../tenancy/context.js';
@@ -7,7 +8,7 @@ import type { Redis } from 'ioredis';
 import type { Config } from '../../config.js';
 import type { Database } from '../../database/index.js';
 import type { ProfileUpdate, Permission } from '@insource/shared';
-import { hasPermission } from '@insource/shared';
+import { hasPermission, LOGIN_FAILURE_LIMIT } from '@insource/shared';
 import type {
   UsersService,
   UserRecord,
@@ -56,6 +57,12 @@ export class AuthService {
     this.passwords = new Passwords(config.AUTH_ARGON_MEMORY);
     this.mail = new MailService(config);
   }
+  organizationArchived?: (user: UserRecord, tx: PoolConnection) => Promise<boolean>;
+  private async effectiveUser(user: UserRecord, tx: PoolConnection): Promise<UserRecord> {
+    return user.status === 'ACTIVE' && (await this.organizationArchived?.(user, tx))
+      ? { ...user, status: 'BLOCKED' }
+      : user;
+  }
   async initialize() {
     this.dummy = await this.passwords.dummyHash();
   }
@@ -91,7 +98,7 @@ export class AuthService {
           if (valid) accepted = true;
           else {
             const failures = Number(user.failed_login_count) + 1;
-            const lockout = failures >= 5;
+            const lockout = failures >= LOGIN_FAILURE_LIMIT;
             await this.users.security(
               user.id,
               {
@@ -116,7 +123,7 @@ export class AuthService {
       );
       await this.users.markLogin(user.id, tx);
       await appendIdentityAudit(tx, 'identity.login', user);
-      return this.users.profile(user);
+      return this.users.profile(await this.effectiveUser(user, tx));
     });
     if (!result) throw invalidLogin();
     return { raw, user: result };
@@ -170,7 +177,11 @@ export class AuthService {
         return undefined;
       }
       await this.repository.execute('touchSession', [session.id], tx);
-      return { user, sessionId: String(session.id), sessionHash: hash };
+      return {
+        user: await this.effectiveUser(user, tx),
+        sessionId: String(session.id),
+        sessionHash: hash,
+      };
     });
     if (!result) throw new AppError(401, 'UNAUTHENTICATED', 'Authentication required');
     return result;
@@ -199,7 +210,7 @@ export class AuthService {
       (session.expires_at && session.expires_at.getTime() <= Date.now())
     )
       throw new AppError(401, 'UNAUTHENTICATED', 'Authentication required');
-    if (user.status === 'BLOCKED')
+    if ((await this.effectiveUser(user, tx)).status === 'BLOCKED')
       throw new AppError(403, 'ACCOUNT_READ_ONLY', 'Account is read-only');
     if (user.must_reset_password && !allowForced)
       throw new AppError(403, 'PASSWORD_CHANGE_REQUIRED', 'Password change required');
@@ -350,7 +361,7 @@ export class AuthService {
           !link ||
           link.used_at ||
           link.expires_at.getTime() <= Date.now() ||
-          !['PENDING', 'ACTIVE'].includes(user.status)
+          !['PENDING', 'ACTIVE'].includes((await this.effectiveUser(user, tx)).status)
         )
           throw invalidLink();
         if (link.purpose === 'ACTIVATE_ACCOUNT') {
@@ -395,7 +406,12 @@ export class AuthService {
       return;
     await this.db.transaction(async (tx) => {
       const user = await this.users.byEmail(email, tx);
-      if (!user || user.status !== 'ACTIVE' || !user.email_verified_at) return;
+      if (
+        !user ||
+        (await this.effectiveUser(user, tx)).status !== 'ACTIVE' ||
+        !user.email_verified_at
+      )
+        return;
       const [last] = await this.repository.execute<RowDataPacket[]>(
         'recentRecovery',
         [user.id],
@@ -423,7 +439,7 @@ export class AuthService {
       const token = rows[0];
       if (
         !user ||
-        user.status !== 'ACTIVE' ||
+        (await this.effectiveUser(user, tx)).status !== 'ACTIVE' ||
         !user.email_verified_at ||
         !token ||
         token.used_at ||
@@ -456,6 +472,82 @@ export class AuthService {
           : 'organization';
     return resolveTenant({ userId: context.user.id, level }, organizationId, memberships);
   }
+  async createSupportAccount(context: AuthContext, email: string, reason: string) {
+    return this.db.transaction(async (tx) => {
+      const actor = await this.writable(context, tx);
+      this.authorize({ ...context, user: actor }, 'platform.write', true);
+      const account = await this.users.createSupport(email, tx);
+      await this.verification(account, tx, 'ACTIVATE_ACCOUNT');
+      await appendAdminAudit(
+        tx,
+        'admin.support.created',
+        actor,
+        { type: 'USER', id: account.id },
+        reason,
+        null,
+        { role: account.role, status: account.status },
+      );
+      return { id: account.public_id };
+    });
+  }
+
+  async administerAccount(
+    context: AuthContext,
+    id: string,
+    operation: 'BLOCK' | 'UNBLOCK' | 'DELETE' | 'REVOKE_SESSIONS' | 'RESET_PASSWORD',
+    reason: string,
+    ip: string,
+  ) {
+    return this.db.transaction(async (tx) => {
+      const actor = await this.writable(context, tx);
+      this.authorize({ ...context, user: actor }, 'platform.write', true);
+      const target = await this.users.byPublicId(id, tx);
+      if (!target) throw new AppError(404, 'NOT_FOUND', 'User not found');
+      if (target.role === 'PLATFORM_ADMIN')
+        throw new AppError(409, 'ADMIN_STATE_FORBIDDEN', 'Platform administrator is protected');
+      const entity = { type: 'USER', id: target.id };
+      if (operation === 'REVOKE_SESSIONS') {
+        await this.revoke(target.id, tx, 'ADMIN_ACTION');
+        await appendAdminAudit(tx, 'admin.user.sessions_revoked', actor, entity, reason);
+        return;
+      }
+      if (operation === 'RESET_PASSWORD') {
+        if (target.status !== 'ACTIVE' || !target.email_verified_at)
+          throw new AppError(
+            409,
+            'RECOVERY_UNAVAILABLE',
+            'An active account with verified email is required',
+          );
+        const [recent] = await this.repository.execute<RowDataPacket[]>(
+          'recentRecovery',
+          [target.id],
+          tx,
+        );
+        if (recent.length) throw new AppError(429, 'MAIL_COOLDOWN', 'Try again in five minutes');
+        await this.repository.execute('invalidateResetLinks', [target.id], tx);
+        const raw = newToken();
+        await this.repository.execute('createRecovery', [target.id, tokenHash(raw), ip], tx);
+        await this.mail.enqueue(tx, target.email, 'PASSWORD_RESET', raw);
+        await appendAdminAudit(tx, 'admin.user.password_reset_requested', actor, entity, reason);
+        return;
+      }
+      const state = { BLOCK: 'BLOCKED', UNBLOCK: 'ACTIVE', DELETE: 'DELETED' }[operation] as
+        'BLOCKED' | 'ACTIVE' | 'DELETED';
+      if (!(await this.users.administrativeState(target, state, actor.id, reason, tx))) return;
+      if (state !== 'ACTIVE') await this.revoke(target.id, tx, 'ADMIN_ACTION');
+      if (state === 'DELETED') await this.invalidateLinks(target.id, tx);
+      await appendAdminAudit(
+        tx,
+        'admin.user.' + operation.toLowerCase(),
+        actor,
+        entity,
+        reason,
+        { status: target.status },
+        { status: state },
+      );
+    });
+  }
+
   async bootstrap(email: string) {
     return this.users.bootstrap(email, (user, tx) =>
       this.verification(user, tx, 'ACTIVATE_ACCOUNT').then(() => {}),

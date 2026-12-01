@@ -609,3 +609,17 @@ body:has(.workspace-drawer[open]) {
     gap: 14px;
   }
 }
+.workspace-brand {
+  min-width: 0;
+}
+.workspace-brand-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workspace-mark {
+  flex: none;
+}
+.workspace-drawer-heading strong {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}

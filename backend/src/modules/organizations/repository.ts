@@ -28,7 +28,7 @@ export class OrganizationRepository {
   /** Non-locking facts for the durable notification consumer; never a tenant access grant. */
   async notificationTarget(id: string, tx: PoolConnection) {
     const [rows] = await tx.execute<RowDataPacket[]>(
-      'SELECT id,public_id,director_user_id FROM organizations WHERE id=?',
+      'SELECT id,public_id,director_user_id,status FROM organizations WHERE id=?',
       [id],
     );
     const row = rows[0];
@@ -37,6 +37,7 @@ export class OrganizationRepository {
           id: String(row.id),
           public_id: String(row.public_id),
           director_user_id: String(row.director_user_id),
+          status: String(row.status),
         }
       : undefined;
   }

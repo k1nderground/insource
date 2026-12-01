@@ -1,3 +1,4 @@
+import { startWorkerHeartbeat } from './worker-heartbeat.js';
 import { paymentRuntime } from './modules/payments/index.js';
 import { createSubscriptionWorker } from './subscription-worker.js';
 import { createNotificationWorker } from './notification-worker.js';
@@ -49,7 +50,11 @@ const paymentTimer =
         pendingPaymentSweep = undefined;
       });
   }, 10000);
+await worker.waitUntilReady();
+const stopHeartbeat = startWorkerHeartbeat(redis, config.MYSQL_DATABASE);
+
 installShutdown(async () => {
+  stopHeartbeat();
   if (paymentTimer) clearInterval(paymentTimer);
   await pendingPaymentSweep;
   await subscriptions.close();
@@ -60,5 +65,4 @@ installShutdown(async () => {
   await db.close();
   redis.disconnect();
 }, logger);
-await worker.waitUntilReady();
 logger.info('Worker ready');

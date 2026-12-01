@@ -1,3 +1,5 @@
+import { appendAdminAudit } from '../audit/index.js';
+import type { Role } from '@insource/shared';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { AppError } from '../../errors.js';
@@ -253,6 +255,55 @@ export class PaymentsService {
       amountMinor: toMinorUnits(order.amount),
       reference: operationId,
     };
+  }
+
+  async requestReplay(
+    tx: PoolConnection,
+    id: string,
+    actor: { id: string; role: Role },
+    reason: string,
+  ) {
+    const order = await this.read(tx, id);
+    if (
+      !order.payment_id ||
+      order.provider_code !== this.provider.code ||
+      order.application_status !== 'REVIEW' ||
+      order.status !== 'SUCCEEDED'
+    )
+      throw conflict();
+    await tx.execute(
+      "UPDATE payments SET application_status='PENDING',application_attempts=0,next_check_at=UTC_TIMESTAMP(3) WHERE id=?",
+      [order.payment_id],
+    );
+    await appendAdminAudit(
+      tx,
+      'admin.finance.application_retry',
+      actor,
+      { type: 'PAYMENT', id: order.payment_id },
+      reason,
+      { status: 'REVIEW' },
+      { status: 'PENDING' },
+    );
+  }
+
+  async refundAudit(
+    tx: PoolConnection,
+    id: string,
+    actor: { id: string; role: Role },
+    reason: string,
+    operationId: string,
+  ) {
+    const order = await this.read(tx, id);
+    if (!order.payment_id) throw missing();
+    await appendAdminAudit(
+      tx,
+      'admin.finance.refund_requested',
+      actor,
+      { type: 'PAYMENT', id: order.payment_id },
+      reason,
+      null,
+      { operationId, amount: order.amount, currency: order.currency },
+    );
   }
 
   async sendRefund(input: Parameters<PaymentProvider['createRefund']>[0]) {

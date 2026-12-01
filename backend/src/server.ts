@@ -1,3 +1,6 @@
+import { stat } from 'node:fs/promises';
+import { workerHeartbeatKey } from './worker-heartbeat.js';
+import { createQueue } from './jobs/index.js';
 import { notificationHint, createNotificationRealtime } from './notification-realtime.js';
 import { EventEmitter } from 'node:events';
 import { registerChatRealtime } from './chat-realtime.js';
@@ -19,10 +22,18 @@ const redis = createRedis(config, logger);
 const identity = new AuthService(config, db, redis, new UsersService(db));
 await identity.initialize();
 const events = new EventEmitter();
+let systemQueue: ReturnType<typeof createQueue> | undefined;
 const app = await buildApp(
   config,
   logger,
-  { mysql: () => db.ping(), redis: () => redis.ping() },
+  {
+    mysql: () => db.ping(),
+    redis: () => redis.ping(),
+    worker: () => redis.get(workerHeartbeatKey(config.MYSQL_DATABASE)).then(Boolean),
+    storage: () => stat(config.STORAGE_ROOT).then((info) => info.isDirectory()),
+    queue: () =>
+      (systemQueue ??= createQueue(redis)).getJobCounts('waiting', 'active', 'delayed', 'failed'),
+  },
   identity,
   createOrganizationRuntime(db, identity),
   events,
@@ -47,6 +58,7 @@ async function close() {
   stopRealtime();
   await ws.close();
   await app.close();
+  await systemQueue?.close();
   redis.disconnect();
   await db.close();
 }

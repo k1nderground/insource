@@ -65,7 +65,9 @@ export const emailSchema = z
   .email()
   .max(254)
   .transform((value) => value.trim().toLowerCase());
-export const passwordSchema = z.string().min(10).max(128);
+export const PASSWORD_MIN_LENGTH = 10;
+export const LOGIN_FAILURE_LIMIT = 5;
+export const passwordSchema = z.string().min(PASSWORD_MIN_LENGTH).max(128);
 export const loginSchema = z
   .object({ email: emailSchema, password: z.string().min(1).max(128) })
   .strict();

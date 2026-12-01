@@ -95,3 +95,15 @@ insource_subscriptions_test отделена от insource_identity_test и inso
 Настоящие сквозные проверки выполняются последовательно: verify:tickets → verify:chat → verify:notifications, затем браузерные chat/notifications; verify:subscriptions создаёт отдельные синтетические аккаунты/планы через реальные API, внутренний trusted provider и Mailpit. Он оставляет тестовую GLOBAL паузу для проверки сохранности. После него `npm run test:subscriptions:browser`; затем private Compose/DNS/persistence и `npm run verify:subscriptions -- --restored` проверяют сохранённую подписку/версии/периоды/уведомление/паузу и возобновляют отсчёт. Повторный restored не добавляет время. Не запускать такие сценарии против основного проекта. Безопасные команды/результаты: [STAGE_7_VERIFICATION.md](STAGE_7_VERIFICATION.md).
 
 HTTP/Nginx security limits остаются включёнными. Скрипты учитывают Retry-After; между независимыми браузерными наборами можно перезапустить только тестовый backend для нового окна лимитера. Это не заменяет проверку ответов или отключение ограничений.
+
+## Административная панель и сквозной платёжный тест
+
+Проверки используют исключительно локальное изолированное окружение, заведённое по инструкции identity. Сквозная оплата запускает отдельные Fastify и Vite на loopback, подменяет только HTTP-транспорт банка и проверяет письмо в Mailpit.
+
+```bash
+IDENTITY_TEST_ENV=.test-runtime/stage2.env npm run test:identity
+IDENTITY_TEST_ENV=.test-runtime/stage2.env ADMIN_BROWSER_URL=http://localhost:8082 npx vitest run --config vitest.identity.config.ts backend/src/administration.identity-test.ts
+IDENTITY_TEST_ENV=.test-runtime/stage2.env PAYMENT_BROWSER_TEST=1 npx vitest run --config vitest.identity.config.ts backend/src/payments.identity-test.ts
+```
+
+Браузерные проверки требуют Chrome и запущенный тестовый Compose с опубликованными портами MySQL, Redis, Mailpit и Nginx. Для платёжной проверки порт 5189 должен быть свободен.

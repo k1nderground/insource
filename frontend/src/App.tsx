@@ -1,3 +1,4 @@
+import { BrandingProvider } from './features/BrandingProvider';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
 import { NotificationsProvider } from './features/notifications/NotificationsProvider';
 import { lazy, Suspense } from 'react';
@@ -55,51 +56,55 @@ const SubscriptionPage = lazy(() =>
 const BillingAdminPage = lazy(() =>
   import('./pages/BillingAdminPage').then((m) => ({ default: m.BillingAdminPage })),
 );
+const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
 export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
         <NotificationsProvider>
-          <Suspense fallback={<main>Загрузка…</main>}>
-            <Routes>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/checkout" element={<CheckoutPage />} />
-              <Route path="/tariffs" element={<TariffsPage />} />
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/forgot-password" element={<MailRequestPage />} />
-              <Route path="/resend-verification" element={<MailRequestPage verification />} />
-              <Route path="/reset-password" element={<TokenPage key="reset" mode="reset" />} />
-              <Route path="/verify-email" element={<TokenPage key="verify" mode="verify" />} />
-              <Route path="/activate" element={<TokenPage key="activate" mode="activate" />} />
-              <Route path="/register-client" element={<ClientRegistrationPage />} />
-              <Route
-                path="/join-employee"
-                element={<ClientRegistrationPage key="employee" employee />}
-              />
-              <Route element={<ProtectedRoute />}>
-                <Route path="/billing/admin" element={<BillingAdminPage />} />
-                <Route path="/billing/admin/:id" element={<SubscriptionPage platform />} />
-                <Route path="/organizations/:id/subscription" element={<SubscriptionPage />} />
-                <Route path="/notifications" element={<NotificationsPage />} />
-                <Route path="/tickets" element={<TicketsPage />} />
-                <Route path="/tickets/new" element={<TicketCreatePage />} />
-                <Route path="/tickets/:id" element={<TicketPage />} />
-                <Route path="/organizations/:organizationId/tickets" element={<TicketsPage />} />
-                <Route path="/organizations" element={<OrganizationsPage />} />
-                <Route path="/organizations/:id" element={<OrganizationPage />} />
-                <Route path="/profile" element={<ProfilePage />} />
-                <Route path="/change-password" element={<ChangePasswordPage />} />
-              </Route>
-              <Route
-                path="*"
-                element={
-                  <WorkspaceLayout title="Страница не найдена">
-                    <Link to="/">На главную</Link>
-                  </WorkspaceLayout>
-                }
-              />
-            </Routes>
-          </Suspense>
+          <BrandingProvider>
+            <Suspense fallback={<main>Загрузка…</main>}>
+              <Routes>
+                <Route path="/" element={<HomePage />} />
+                <Route path="/checkout" element={<CheckoutPage />} />
+                <Route path="/tariffs" element={<TariffsPage />} />
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/forgot-password" element={<MailRequestPage />} />
+                <Route path="/resend-verification" element={<MailRequestPage verification />} />
+                <Route path="/reset-password" element={<TokenPage key="reset" mode="reset" />} />
+                <Route path="/verify-email" element={<TokenPage key="verify" mode="verify" />} />
+                <Route path="/activate" element={<TokenPage key="activate" mode="activate" />} />
+                <Route path="/register-client" element={<ClientRegistrationPage />} />
+                <Route
+                  path="/join-employee"
+                  element={<ClientRegistrationPage key="employee" employee />}
+                />
+                <Route element={<ProtectedRoute />}>
+                  <Route path="/admin/:section?/:id?" element={<AdminPage />} />
+                  <Route path="/billing/admin" element={<BillingAdminPage />} />
+                  <Route path="/billing/admin/:id" element={<SubscriptionPage platform />} />
+                  <Route path="/organizations/:id/subscription" element={<SubscriptionPage />} />
+                  <Route path="/notifications" element={<NotificationsPage />} />
+                  <Route path="/tickets" element={<TicketsPage />} />
+                  <Route path="/tickets/new" element={<TicketCreatePage />} />
+                  <Route path="/tickets/:id" element={<TicketPage />} />
+                  <Route path="/organizations/:organizationId/tickets" element={<TicketsPage />} />
+                  <Route path="/organizations" element={<OrganizationsPage />} />
+                  <Route path="/organizations/:id" element={<OrganizationPage />} />
+                  <Route path="/profile" element={<ProfilePage />} />
+                  <Route path="/change-password" element={<ChangePasswordPage />} />
+                </Route>
+                <Route
+                  path="*"
+                  element={
+                    <WorkspaceLayout title="Страница не найдена">
+                      <Link to="/">На главную</Link>
+                    </WorkspaceLayout>
+                  }
+                />
+              </Routes>
+            </Suspense>
+          </BrandingProvider>
         </NotificationsProvider>
       </AuthProvider>
     </BrowserRouter>

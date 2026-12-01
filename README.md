@@ -110,3 +110,5 @@ docker compose -p insource-nginx-verify -f docker-compose.yml -f docker-compose.
 Организация без подписки сохраняет чтение и работу уже принятых тикетов; новые операции ограничены. Временные возможности не являются оплатой. Публичного renewal/payment-simulation endpoint нет. Платёжное оформление на этапе 8 доступен в изолированном режиме DEMO. Подробности и API: [BILLING.md](documentation/BILLING.md), результаты: [STAGE_7_VERIFICATION.md](documentation/STAGE_7_VERIFICATION.md). Первый администратор создаётся прежним защищённым bootstrap выше; тестовые фикстуры на основном стенде не запускать.
 
 Этап 8: [платёжные заказы и Т-Банк СБП](documentation/PAYMENTS.md), [результаты проверки](documentation/STAGE_8_VERIFICATION.md).
+
+Этап 9: [административная панель](documentation/ADMINISTRATION.md) и [результаты проверки](documentation/STAGE_9_VERIFICATION.md).

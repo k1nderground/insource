@@ -468,6 +468,31 @@ export class TicketsService {
       return this.view(current, await this.access(current, publicId, {}, tx), tx);
     });
   }
+  async closeForArchive(actor: AuthContext, tenant: TenantContext, tx: PoolConnection) {
+    const rows = await this.repo.openForOrganization(tenant.organizationId, tx);
+    const events: Publish = [];
+    for (const row of rows) {
+      await this.assignments.end(row.id, tenant, 'RELEASED', tx, 'Организация архивирована');
+      await this.repo.update(
+        row,
+        { status: 'CLOSED', closed_at: new Date(), closed_reason: 'ORGANIZATION_ARCHIVED' },
+        tx,
+      );
+      await this.record(
+        actor,
+        { ...row, status: 'CLOSED' },
+        row.status,
+        'ORGANIZATION_ARCHIVED',
+        {},
+        tx,
+        events,
+        'Организация архивирована',
+      );
+    }
+    return () => {
+      for (const event of events) publishTicketEvent(this.events, event, this.logger);
+    };
+  }
   async get(actor: AuthContext, id: string, scope: TicketScope) {
     return this.transaction(actor, false, async (current, tx) =>
       this.view(current, await this.access(current, id, scope, tx), tx),
@@ -475,6 +500,11 @@ export class TicketsService {
   }
   async list(actor: AuthContext, query: TicketQuery): Promise<TicketPage> {
     return this.transaction(actor, false, async (current, tx) => {
+      if (
+        !query.platformReason &&
+        (query.clientId || query.assigneeId || query.createdFrom || query.createdTo)
+      )
+        throw new AppError(400, 'INVALID_INPUT', 'System filters require a platform reason');
       let scope: TicketListScope;
       if (query.platformReason) {
         this.auth.authorize(current, 'platform.read');

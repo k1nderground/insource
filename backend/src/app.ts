@@ -22,6 +22,9 @@ import type { OrganizationRuntime } from './organization-runtime.js';
 export interface HealthDependencies {
   mysql(): Promise<unknown>;
   redis(): Promise<unknown>;
+  worker?(): Promise<boolean>;
+  storage?(): Promise<boolean>;
+  queue?(): Promise<Record<string, number>>;
 }
 export async function buildApp(
   config: Config,
@@ -141,7 +144,15 @@ export async function buildApp(
       : undefined;
   if (notifications) app.decorate('notificationsService', notifications);
   if (chat) app.decorate('chatService', chat);
-  await registerModules(app, { events, identity, organizations, tickets, chat, notifications });
+  await registerModules(app, {
+    events,
+    identity,
+    organizations,
+    tickets,
+    chat,
+    notifications,
+    health: dependencies,
+  });
   const payments = organizations && paymentRuntime(config, organizations);
   if (payments && organizations) await registerPaymentRoutes(app, config, organizations, payments);
   return app;

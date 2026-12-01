@@ -44,23 +44,29 @@ export class NotificationDelivery {
           const user = identities.get(recipient.userId);
           if (!user) continue;
           const ticket = 'ticketId' in event;
-          const role = ticket
-            ? recipient.userId === event.clientId
-              ? 'CLIENT'
-              : recipient.userId === String(org?.director_user_id)
-                ? 'ORG_DIRECTOR'
-                : 'ORG_EMPLOYEE'
-            : (event.kind === 'connection' && recipient.userId === event.clientId) ||
-                event.kind === 'client.invited'
-              ? 'CLIENT'
-              : 'ORG_DIRECTOR';
-          const target = ticket
-            ? 'TICKET'
-            : role === 'CLIENT'
-              ? 'CLIENT_CONNECTIONS'
-              : event.kind === 'billing' || event.kind === 'subscription'
-                ? 'SUBSCRIPTION'
-                : 'ORGANIZATION';
+          const role =
+            event.kind === 'organization.archive'
+              ? event.role
+              : ticket
+                ? recipient.userId === event.clientId
+                  ? 'CLIENT'
+                  : recipient.userId === String(org?.director_user_id)
+                    ? 'ORG_DIRECTOR'
+                    : 'ORG_EMPLOYEE'
+                : (event.kind === 'connection' && recipient.userId === event.clientId) ||
+                    event.kind === 'client.invited'
+                  ? 'CLIENT'
+                  : 'ORG_DIRECTOR';
+          const target =
+            event.kind === 'organization.archive'
+              ? 'ORGANIZATION_ARCHIVE'
+              : ticket
+                ? 'TICKET'
+                : role === 'CLIENT'
+                  ? 'CLIENT_CONNECTIONS'
+                  : event.kind === 'billing' || event.kind === 'subscription'
+                    ? 'SUBSCRIPTION'
+                    : 'ORGANIZATION';
           await this.insert(tx, [
             randomUUID(),
             recipient.userId,
@@ -71,7 +77,10 @@ export class NotificationDelivery {
             ticket ? event.ticketInternalId : event.organizationId,
             JSON.stringify({
               role,
-              details: event.kind === 'billing' ? event.details : undefined,
+              details:
+                event.kind === 'billing' || event.kind === 'organization.archive'
+                  ? event.details
+                  : undefined,
               target,
               resource: ticket ? event.ticketId : org?.public_id || null,
               organization: org?.public_id || null,

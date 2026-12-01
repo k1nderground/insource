@@ -12,7 +12,8 @@ export function notificationRecipients(
     if (id && id !== event.actorId && !recipients.some((r) => r.userId === id && r.type === type))
       recipients.push({ userId: id, type });
   };
-  if (event.kind === 'billing') add(directorId, event.notice);
+  if (event.kind === 'organization.archive') add(event.recipientId, event.notice);
+  else if (event.kind === 'billing') add(directorId, event.notice);
   else if (event.kind === 'connection') {
     if (event.status === 'PENDING') add(directorId, 'CLIENT_REQUESTED');
     if (event.status === 'CONNECTED') add(directorId, 'CLIENT_CONNECTED');

@@ -24,6 +24,7 @@ const events: Record<string, string> = {
   CONFIRM: 'Выполнение подтверждено',
   REJECT: 'Возвращён в работу клиентом',
   CLOSE: 'Закрыт с причиной',
+  ORGANIZATION_ARCHIVED: 'Организация архивирована',
   REOPEN: 'Открыт повторно',
   MOVED: 'Перенесён в другую организацию',
   CREATED_FROM_TRANSFER: 'Создан переносом',
@@ -31,6 +32,7 @@ const events: Record<string, string> = {
 const closeReasons: Record<string, string> = {
   CLIENT_CONFIRMED: 'Выполнение подтверждено клиентом',
   CLIENT_CLOSED: 'Закрыт клиентом',
+  ORGANIZATION_ARCHIVED: 'Организация архивирована',
   CLIENT_CANCELLED_COMMON: 'Ожидание отменено клиентом',
   DIRECTOR_CLOSED: 'Завершён по решению директора',
   CLIENT_MOVED: 'Клиент перешёл в другую организацию',

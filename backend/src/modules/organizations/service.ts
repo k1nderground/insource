@@ -1,3 +1,6 @@
+import type { TicketsService } from '../tickets/index.js';
+import type { BillingAdministration } from '../subscriptions/index.js';
+import { appendNotificationEvent } from '../notifications/index.js';
 import type { SubscriptionsService } from '../subscriptions/index.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -7,13 +10,13 @@ import {
   type OrganizationSettings,
   type OrganizationView,
 } from '@insource/shared';
-import type { PoolConnection } from 'mysql2/promise';
+import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { Database } from '../../database/index.js';
 import { AppError } from '../../errors.js';
 import { newToken, tokenHash } from '../../security/tokens.js';
 import { resolveTenant, type TenantContext } from '../../tenancy/context.js';
 import type { AuthService, AuthContext } from '../auth/index.js';
-import { appendOrganizationAudit } from '../audit/index.js';
+import { appendAdminAudit, appendOrganizationAudit } from '../audit/index.js';
 import { OrganizationRepository, type OrgRow } from './repository.js';
 export interface VerifiedOrganizationPayment {
   confirmationId: string;
@@ -42,6 +45,7 @@ export interface OrganizationAccess {
 }
 export class OrganizationsService {
   billing?: SubscriptionsService;
+  seedCategories?: (organizationId: string, tx: PoolConnection) => Promise<void>;
   private readonly repo = new OrganizationRepository();
   constructor(
     readonly db: Database,
@@ -101,7 +105,7 @@ export class OrganizationsService {
     const user = write ? await this.auth.writable(actor, tx) : actor.user;
     const row = await this.repo.find(publicId, tx);
     const relation = row && (await this.relation(user, row, tx));
-    if (!row || !relation)
+    if (!row || !relation || row.status === 'ARCHIVED')
       throw new AppError(404, 'ORGANIZATION_NOT_FOUND', 'Organization not found');
     if (write && (relation !== 'DIRECTOR' || row.status !== 'ACTIVE'))
       throw new AppError(403, 'ORGANIZATION_READ_ONLY', 'Organization is read-only');
@@ -150,7 +154,8 @@ export class OrganizationsService {
         const relation = await this.relation(actor.user, row, tx);
         if (this.billing)
           row.billing_active = (await this.billing.access(String(row.id), tx)).active;
-        if (relation) result.push(this.view(row, relation, actor.user.status === 'BLOCKED'));
+        if (relation && row.status !== 'ARCHIVED')
+          result.push(this.view(row, relation, actor.user.status === 'BLOCKED'));
       }
       return result;
     });
@@ -215,6 +220,178 @@ export class OrganizationsService {
       throw new AppError(400, 'INVALID_ORGANIZATION_CODE', 'Code unavailable');
     return { context, row };
   }
+  async archivedAccount(user: AuthContext['user'], tx: PoolConnection) {
+    if (user.role !== 'ORG_DIRECTOR' && user.role !== 'ORG_EMPLOYEE') return false;
+    const rows = await this.repo.own(
+      user.id,
+      user.role,
+      await this.members.ids(user.id, user.role, tx),
+      tx,
+    );
+    return rows.length > 0 && rows.every((row) => row.status === 'ARCHIVED');
+  }
+  async archive(
+    actor: AuthContext,
+    publicId: string,
+    operation: 'ARCHIVE' | 'RESTORE',
+    reason: string,
+    billing: BillingAdministration,
+    tickets: TicketsService,
+    audience: (
+      tenant: TenantContext,
+      tx: PoolConnection,
+    ) => Promise<{ id: string; role: 'ORG_EMPLOYEE' | 'CLIENT' }[]>,
+  ) {
+    const publish = await this.db.transaction(async (tx) => {
+      const user = await this.auth.writable(actor, tx);
+      this.auth.authorize({ ...actor, user }, 'platform.write', true);
+      await billing.subscriptions.tariffs.lock(tx);
+      const org = await this.billingTarget(publicId, tx);
+      const id = String(org.id);
+      if (operation === 'ARCHIVE' && org.status === 'ARCHIVED') return;
+      if (operation === 'RESTORE' && org.status !== 'ARCHIVED') return;
+      const tenant = await resolveTenant({ userId: user.id, level: 'platform-admin' }, id, {
+        canAccess: async () => user.role === 'PLATFORM_ADMIN',
+      });
+      const now = new Date();
+      let publish: (() => void) | undefined;
+      let next = 'ARCHIVED';
+      let remaining: number | null;
+      let version: string | null;
+      if (operation === 'ARCHIVE') {
+        if (org.status === 'PENDING_CONFIRMATION')
+          throw new AppError(409, 'ORGANIZATION_PENDING', 'Organization is awaiting activation');
+        const period = await billing.freezeArchived(id, reason, user, tx, now);
+        remaining = period?.remaining ?? null;
+        version = period?.version ?? null;
+        publish = await tickets.closeForArchive({ ...actor, user }, tenant, tx);
+      } else {
+        const [[previous]] = await tx.execute<RowDataPacket[]>(
+          `SELECT h.subscription_remaining_seconds,h.tariff_version_id,s.snapshot_data
+           FROM organization_archive_history h JOIN organization_archive_snapshots s ON s.archive_history_id=h.id
+           WHERE h.organization_id=? AND h.action='ARCHIVED' ORDER BY h.id DESC LIMIT 1`,
+          [id],
+        );
+        const snapshot =
+          typeof previous?.snapshot_data === 'string'
+            ? JSON.parse(previous.snapshot_data)
+            : previous?.snapshot_data;
+        if (!snapshot || !['ACTIVE', 'BLOCKED'].includes(snapshot.status))
+          throw new AppError(409, 'ARCHIVE_SNAPSHOT_MISSING', 'Archive snapshot is unavailable');
+        next = snapshot.status;
+        remaining =
+          previous!.subscription_remaining_seconds === null
+            ? null
+            : Number(previous!.subscription_remaining_seconds);
+        version = previous!.tariff_version_id ?? null;
+        await billing.resumeArchived(id, reason, user, tx, now);
+      }
+      await tx.execute('UPDATE organizations SET status=?,archived_at=? WHERE id=?', [
+        next,
+        operation === 'ARCHIVE' ? now : null,
+        id,
+      ]);
+      const archived = operation === 'ARCHIVE';
+      const [history] = await tx.execute<ResultSetHeader>(
+        `INSERT INTO organization_archive_history(organization_id,action,reason,performed_by,performed_at,subscription_remaining_seconds,tariff_version_id)
+         VALUES(?,?,?,?,?,?,?)`,
+        [id, archived ? 'ARCHIVED' : 'RESTORED', reason, user.id, now, remaining, version],
+      );
+      if (archived)
+        await tx.execute(
+          'INSERT INTO organization_archive_snapshots(organization_id,archive_history_id,snapshot_data) VALUES(?,?,?)',
+          [id, history.insertId, JSON.stringify({ status: org.status })],
+        );
+      await appendAdminAudit(
+        tx,
+        archived ? 'admin.organization.archived' : 'admin.organization.restored',
+        user,
+        { type: 'ORGANIZATION', id, organizationId: id },
+        reason,
+        { status: org.status },
+        { status: next },
+      );
+      const notice = archived ? 'ORGANIZATION_ARCHIVED' : 'ORGANIZATION_RESTORED';
+      const recipients = [
+        { id: String(org.director_user_id), role: 'ORG_DIRECTOR' as const },
+        ...(await audience(tenant, tx)),
+      ];
+      for (const recipient of recipients)
+        await appendNotificationEvent(
+          tx,
+          'organization:archive:' + history.insertId + ':' + recipient.id,
+          {
+            kind: 'organization.archive',
+            organizationId: id,
+            actorId: user.id,
+            recipientId: recipient.id,
+            role: recipient.role,
+            notice,
+            details: org.name + ' · ' + now.toISOString() + ' · ' + reason,
+          },
+        );
+      return publish;
+    });
+    publish?.();
+  }
+  async administer(
+    actor: AuthContext,
+    id: string,
+    operation: 'BLOCK' | 'UNBLOCK' | 'RENAME',
+    reason: string,
+    name?: string,
+  ) {
+    return this.db.transaction(async (tx) => {
+      const user = await this.auth.writable(actor, tx);
+      this.auth.authorize({ ...actor, user }, 'platform.write', true);
+      const row = await this.billingTarget(id, tx);
+      if (row.status === 'ARCHIVED')
+        throw new AppError(409, 'ORGANIZATION_ARCHIVED', 'Archived organization is read-only');
+      const entity = { type: 'ORGANIZATION', id: String(row.id), organizationId: String(row.id) };
+      if (operation === 'RENAME') {
+        if (!name) throw new AppError(400, 'INVALID_INPUT', 'Name required');
+        await tx.execute('UPDATE organizations SET name=? WHERE id=?', [name, row.id]);
+        await appendAdminAudit(
+          tx,
+          'admin.organization.renamed',
+          user,
+          entity,
+          reason,
+          { name: row.name },
+          { name },
+        );
+        return;
+      }
+      const state = operation === 'BLOCK' ? 'BLOCKED' : 'ACTIVE';
+      if (row.status === state) return;
+      if (row.status !== (operation === 'BLOCK' ? 'ACTIVE' : 'BLOCKED'))
+        throw new AppError(
+          409,
+          'INVALID_ORGANIZATION_STATE',
+          'Invalid organization state transition',
+        );
+      await tx.execute(
+        'UPDATE organizations SET status=?,blocked_reason=?,blocked_by=?,blocked_at=IF(?,UTC_TIMESTAMP(3),NULL) WHERE id=?',
+        [
+          state,
+          operation === 'BLOCK' ? reason : null,
+          operation === 'BLOCK' ? user.id : null,
+          operation === 'BLOCK',
+          row.id,
+        ],
+      );
+      await appendAdminAudit(
+        tx,
+        'admin.organization.' + operation.toLowerCase(),
+        user,
+        entity,
+        reason,
+        { status: row.status },
+        { status: state },
+      );
+    });
+  }
+
   async platformDetail(actor: AuthContext, id: string, reason: string) {
     this.auth.authorize(actor, 'platform.read');
     return this.db.transaction(async (tx) => {
@@ -321,6 +498,7 @@ export class OrganizationsService {
                 paidOrder,
               );
             await this.members.createSeats(org, receipt.employeeLimit, tx);
+            await this.seedCategories?.(org, tx);
             const context = await resolveTenant({ userId, level: 'organization' }, org, {
               canAccess: async () => true,
             });

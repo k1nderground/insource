@@ -11,6 +11,12 @@ export class CategoriesService {
     private readonly organizations: OrganizationsService,
     private readonly employees: EmployeesService,
   ) {}
+  async seedTemplates(organizationId: string, tx: PoolConnection) {
+    await tx.execute(
+      'INSERT INTO ticket_categories(organization_id,name) SELECT ?,name FROM category_templates WHERE is_active=1',
+      [organizationId],
+    );
+  }
   async rows(context: TenantContext, tx: PoolConnection): Promise<CategoryView[]> {
     const [rows] = await tx.execute<RowDataPacket[]>(
       'SELECT id,name FROM ticket_categories WHERE organization_id=? AND is_active=1 ORDER BY name',

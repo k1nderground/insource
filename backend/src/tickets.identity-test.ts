@@ -569,7 +569,7 @@ it('blocked users retain reading but cannot change tickets or assignments', asyn
     await db.pool.execute("UPDATE users SET status='ACTIVE' WHERE id=?", [client.id]);
   }
 });
-it('organization block prevents mutations; archival hides client tickets but preserves director history', async () => {
+it('organization block prevents mutations; archived ticket history is reserved for platform roles', async () => {
   const t = await create();
   await db.pool.execute("UPDATE organizations SET status='BLOCKED' WHERE id=?", [a.id]);
   try {
@@ -586,7 +586,12 @@ it('organization block prevents mutations; archival hides client tickets but pre
         .json()
         .tickets.some((r: TicketView) => r.id === t.id),
     ).toBe(false);
-    expect((await a.director.browser.request('GET', path(t, a, '/history'))).statusCode).toBe(200);
+    expect((await a.director.browser.request('GET', path(t, a, '/history'))).statusCode).toBe(404);
+    const history = await support.browser.request(
+      'GET',
+      path(t, undefined, '/history') + '?platformReason=Reviewing%20archived%20ticket%20history',
+    );
+    expect(history.statusCode, history.body).toBe(200);
   } finally {
     await db.pool.execute("UPDATE organizations SET status='ACTIVE' WHERE id=?", [a.id]);
   }
@@ -625,6 +630,19 @@ it('support and administrator have audited explicit system reads and no tenant m
     '/tickets/?platformReason=Investigating%20a%20support%20request&pageSize=1',
   );
   expect(list.statusCode, list.body).toBe(200);
+  const filters = new URLSearchParams({
+    platformReason: 'Investigating a support request',
+    organizationId: a.publicId,
+    clientId: client.publicId,
+    search: t.title,
+  });
+  const request = () => support.browser.request('GET', '/tickets/?' + filters.toString());
+  expect((await request()).json().tickets).toEqual([expect.objectContaining({ id: t.id })]);
+  filters.set('organizationId', b.publicId);
+  expect((await request()).json().tickets).toEqual([]);
+  filters.set('organizationId', a.publicId);
+  filters.set('createdTo', '2000-01-01');
+  expect((await request()).json().tickets).toEqual([]);
 });
 it('assignment failure rolls back status, history, active assignment and post-commit events', async () => {
   const t = await create(),

@@ -1,3 +1,4 @@
+import type { TenantContext } from '../../tenancy/context.js';
 import type { PoolConnection } from 'mysql2/promise';
 import type { z } from 'zod';
 import type { clientRegistrationSchema, ClientConnectionView } from '@insource/shared';
@@ -79,14 +80,23 @@ export class ClientsService {
         rows.map((r) => String(r.organization_id)),
         tx,
       );
-      return rows.map((r) => {
+      return rows.flatMap((r) => {
         const org = organizations.find((o) => String(o.id) === String(r.organization_id))!;
-        return {
-          organization: { id: org.public_id, name: org.name, status: org.status },
-          status: r.connection_status,
-        };
+        return org.status === 'ARCHIVED'
+          ? []
+          : [
+              {
+                organization: { id: org.public_id, name: org.name, status: org.status },
+                status: r.connection_status,
+              },
+            ];
       });
     });
+  }
+  async archiveAudience(context: TenantContext, tx: PoolConnection) {
+    return (await this.repo.list(context, tx))
+      .filter((row) => row.connection_status === 'CONNECTED')
+      .map((row) => String(row.client_user_id));
   }
   async list(actor: AuthContext, org: string): Promise<ClientConnectionView[]> {
     return this.transaction(async (tx) => {

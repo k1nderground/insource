@@ -1,0 +1,96 @@
+.admin-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 7px;
+  border-radius: 8px;
+  background: var(--sidebar);
+  margin: 0 0 1.25rem;
+}
+.admin-nav a {
+  text-decoration: none;
+  padding: 0.55rem 0.7rem;
+  border-radius: 6px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.admin-nav a[aria-current],
+.admin-nav a:hover {
+  background: var(--selected);
+  color: var(--accent);
+}
+.workspace-content .admin-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.65rem;
+  max-width: none;
+}
+.admin-filters label {
+  flex: 1 1 145px;
+  margin: 0;
+}
+.admin-filters button {
+  margin: 0;
+}
+.admin-metrics a {
+  text-decoration: none;
+  color: var(--ink);
+}
+.admin-metrics strong {
+  display: block;
+  font-size: 2rem;
+  margin-top: 0.4rem;
+}
+.admin-metrics a:hover {
+  border-color: var(--accent);
+}
+.admin-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 1rem;
+}
+.admin-columns section {
+  margin: 0;
+  min-width: 0;
+  padding: 1rem;
+}
+.admin-columns h2 {
+  margin-top: 0;
+}
+.admin-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.9rem;
+}
+.admin-table th,
+.admin-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 0.7rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 6.5rem;
+}
+.admin-table th {
+  background: var(--sidebar);
+}
+.admin-table-scroll:focus-visible {
+  outline: 3px solid #72b6a0;
+  outline-offset: 3px;
+}
+@media (max-width: 760px) {
+  .admin-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .admin-table th,
+  .admin-table td {
+    min-width: 5.25rem;
+    padding: 0.55rem;
+  }
+}

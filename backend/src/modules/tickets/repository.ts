@@ -27,6 +27,11 @@ export interface TicketListFilter {
   page: number;
   pageSize: number;
   ownerOrganizationId?: string;
+  organizationId?: string;
+  clientId?: string;
+  assigneeId?: string;
+  createdFrom?: string;
+  createdTo?: string;
   ticketType?: string;
   status?: string;
   priority?: string;
@@ -148,6 +153,13 @@ export class TicketRepository {
     );
     if (r.affectedRows !== 1) throw new Error('Ticket write conflict');
   }
+  async openForOrganization(organizationId: string, tx: PoolConnection) {
+    const [rows] = await tx.execute<TicketRow[]>(
+      "SELECT * FROM tickets WHERE organization_id=? AND status<>'CLOSED' ORDER BY id FOR UPDATE",
+      [organizationId],
+    );
+    return rows;
+  }
   async list(scope: TicketListScope, filter: TicketListFilter, tx: PoolConnection) {
     const where: string[] = [],
       values: (string | number)[] = [];
@@ -165,7 +177,28 @@ export class TicketRepository {
         "(t.organization_id=? OR (t.organization_id IS NULL AND t.ticket_type='COMMON' AND t.id IN (SELECT allowed.id FROM JSON_TABLE(?, '$[*]' COLUMNS (id BIGINT UNSIGNED PATH '$')) allowed)))",
       );
       values.push(scope.organizationId, JSON.stringify(scope.eligibleCommonIds));
-    } else where.push('1=1');
+    } else {
+      const platformFilters = [
+        [
+          filter.organizationId,
+          't.organization_id=(SELECT o.id FROM organizations o WHERE o.public_id=?)',
+        ],
+        [filter.clientId, 't.client_user_id=(SELECT u.id FROM users u WHERE u.public_id=?)'],
+        [
+          filter.assigneeId,
+          't.current_assignee_user_id=(SELECT u.id FROM users u WHERE u.public_id=?)',
+        ],
+        [filter.createdFrom, 't.created_at>=?'],
+        [filter.createdTo, 't.created_at<DATE_ADD(?,INTERVAL 1 DAY)'],
+      ] as const;
+      for (const [value, predicate] of platformFilters) {
+        if (value) {
+          where.push(predicate);
+          values.push(value);
+        }
+      }
+      where.push('1=1');
+    }
     for (const [key, column] of [
       ['ownerOrganizationId', 'organization_id'],
       ['ticketType', 'ticket_type'],

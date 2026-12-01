@@ -1,7 +1,9 @@
 import { buildApp } from './app.js';
 import { MailService } from './mail/service.js';
 import { registerPaymentRoutes } from './modules/payments/routes.js';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+import { TBankProvider } from './modules/payments/tbank.js';
 import { loadEnvFile } from 'node:process';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
@@ -129,14 +131,23 @@ it('persists a single order and requires email proof before initiating the bank 
 });
 
 it('rejects incorrect amount, deduplicates bank facts and retains captured funds after apply failure', async () => {
-  const { service, token, apply, create, modify } = fixture();
+  const { service, token, apply, create, modify, provider } = fixture();
   const id = await create();
   await service.guest(id, token, true);
   await service.start(id);
   modify({ status: 'SUCCEEDED', amountMinor: 12344n });
   await expect(service.receiveWebhook({})).rejects.toMatchObject({ code: 'PAYMENT_CONFLICT' });
   modify({ amountMinor: 12345n });
+  const get = provider.getPayment.getMockImplementation()!;
+  provider.getPayment.mockImplementationOnce(async () => ({
+    ...(await get()),
+    providerPaymentId: randomUUID(),
+  }));
+  await expect(service.receiveWebhook({})).rejects.toMatchObject({ code: 'PAYMENT_CONFLICT' });
   await Promise.all([service.receiveWebhook({}), service.receiveWebhook({})]);
+  modify({ status: 'PENDING' });
+  await service.receiveWebhook({});
+  modify({ status: 'SUCCEEDED' });
   await expect(service.reconcile(id)).rejects.toThrow('Synthetic application failure');
   await expect(service.reconcile(id)).rejects.toThrow('Synthetic application failure');
   expect(apply.mock.calls.map(([paid]) => paid.confirmationId)).toEqual([
@@ -236,6 +247,13 @@ it('provisions the organization only after payment and retains the quoted tariff
       db.transaction((tx) => service.refund(tx, id, actorId, operationId, reason));
     const command = await refund();
     expect(command).toMatchObject({ amountMinor: 12345n });
+    const anotherRefund = (idempotencyKey: string) =>
+      db.transaction((tx) => service.refund(tx, id, actorId, idempotencyKey, reason));
+    const duplicates = await Promise.allSettled([
+      anotherRefund(randomUUID()),
+      anotherRefund(randomUUID()),
+    ]);
+    expect(duplicates.map((result) => result.status)).toEqual(['rejected', 'rejected']);
     provider.createRefund.mockRejectedValueOnce(new Error('Lost refund response'));
     await expect(service.sendRefund(command!)).rejects.toThrow('Lost refund response');
     expect(await refund()).toBeNull();
@@ -414,3 +432,168 @@ it('uses the real checkout routes, encrypted mail outbox and CSRF before any ban
     redis.disconnect();
   }
 });
+
+it.runIf(process.env.PAYMENT_BROWSER_TEST === '1')(
+  'runs checkout from the browser through real REST, signed bank transport, MySQL and SMTP',
+  async () => {
+    const { chromium, expect: browserExpect } = await import('@playwright/test');
+    const { createServer } = await import('vite');
+    const origin = 'http://127.0.0.1:5189';
+    const mailpit = 'http://127.0.0.1:' + (process.env.MAILPIT_PUBLISHED_PORT ?? '8026');
+    if (!['localhost', '127.0.0.1'].includes(config.SMTP_HOST))
+      throw new Error('Checkout browser test requires local Mailpit');
+    const demoConfig = { ...config, AUTH_APP_URL: origin, CORS_ORIGINS: [origin] };
+    const logger = createLogger({ ...demoConfig, LOG_LEVEL: 'silent' });
+    const redis = createRedis(demoConfig, logger);
+    const auth = new AuthService(demoConfig, db, redis, new UsersService(db));
+    const runtime = createOrganizationRuntime(db, auth);
+    const terminal = 'SyntheticTerminalDEMO';
+    const bankPassword = randomUUID();
+    let bankPayment:
+      { PaymentId: string; OrderId: string; Amount: number; Status: string } | undefined;
+    const provider = new TBankProvider(
+      {
+        terminalKey: terminal,
+        password: bankPassword,
+        mode: 'demo',
+        notificationUrl: new URL('https://example.test/isolated-webhook'),
+      },
+      async (input, init) => {
+        const method = new URL(String(input)).pathname.split('/').pop();
+        const body = JSON.parse(String(init?.body));
+        if (method === 'Init') {
+          if (bankPayment) throw new Error('Unexpected duplicate bank Init');
+          bankPayment = {
+            PaymentId: String(Date.now()),
+            OrderId: body.OrderId,
+            Amount: body.Amount,
+            Status: 'NEW',
+          };
+        }
+        if (!bankPayment || !['Init', 'GetState', 'GetQr'].includes(String(method)))
+          throw new Error('Unexpected isolated bank call');
+        return Response.json({
+          Success: true,
+          TerminalKey: terminal,
+          ...bankPayment,
+          Data: 'https://qr.nspk.ru/synthetic',
+        });
+      },
+    );
+    const service = createPaymentsService(runtime, provider, new MailService(demoConfig));
+    const app = await buildApp(
+      demoConfig,
+      logger,
+      { mysql: () => db.ping(), redis: () => redis.ping() },
+      auth,
+      runtime,
+    );
+    let vite: Awaited<ReturnType<typeof createServer>> | undefined;
+    let chrome: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+    try {
+      await redis.connect();
+      await auth.initialize();
+      await registerPaymentRoutes(app, demoConfig, runtime, service);
+      const api = await app.listen({ host: '127.0.0.1', port: 0 });
+      vite = await createServer({
+        root: resolve('frontend'),
+        configFile: false,
+        server: { host: '127.0.0.1', port: 5189, strictPort: true, proxy: { '/api': api } },
+      });
+      await vite.listen();
+      const tariff = randomUUID();
+      await db.transaction(async (tx) => {
+        const [row] = await tx.execute<ResultSetHeader>(
+          "INSERT INTO tariffs (public_id,code,status) VALUES (?,?,'PUBLISHED')",
+          [tariff, tariff],
+        );
+        const [version] = await tx.execute<ResultSetHeader>(
+          `INSERT INTO tariff_versions (tariff_id,public_id,version_number,name,billing_period,price,employee_limit,features,effective_from)
+           VALUES (?,?,1,'Synthetic browser checkout','MONTH',123.45,3,'{"tickets":true,"chat":true,"attachments":true}',UTC_TIMESTAMP(3))`,
+          [row.insertId, randomUUID()],
+        );
+        await tx.execute('UPDATE tariffs SET current_version_id=? WHERE id=?', [
+          version.insertId,
+          row.insertId,
+        ]);
+      });
+      chrome = await chromium.launch({ channel: 'chrome' });
+      const page = await chrome.newPage({ viewport: { width: 390, height: 844 } });
+      const email = randomUUID() + '@payments.test';
+      const organization = 'Browser payment ' + randomUUID();
+      async function checkoutMail(template: 'checkout' | 'confirmation') {
+        const found = await fetch(
+          mailpit + '/api/v1/search?query=' + encodeURIComponent('to:' + email),
+        );
+        const { messages } = await found.json();
+        for (const item of messages ?? []) {
+          const message = await fetch(mailpit + '/api/v1/message/' + item.ID).then((r) => r.json());
+          if (template === 'checkout') {
+            const url = String(message.Text).match(/https?:\/\/[^\s]+\/checkout#order=[^\s]+/)?.[0];
+            if (url) return url;
+          } else if (
+            bankPayment &&
+            String(message.Text).includes(bankPayment.OrderId) &&
+            String(message.Subject).includes('подтверждение оплаты подписки')
+          )
+            return 'delivered';
+        }
+        return null;
+      }
+      await page.goto(origin + '/checkout?tariff=' + tariff);
+      await page.getByLabel('Название организации').fill(organization);
+      await page.getByLabel('Email директора').fill(email);
+      await page.getByLabel('Количество сотрудников').fill('2');
+      await page.getByRole('button', { name: 'Отправить ссылку подтверждения' }).click();
+      await browserExpect(page.getByText('Если адрес доступен', { exact: false })).toBeVisible();
+      await browserExpect.poll(() => checkoutMail('checkout'), { timeout: 15000 }).toBeTruthy();
+      expect(bankPayment).toBeUndefined();
+      await page.goto((await checkoutMail('checkout'))!);
+      await browserExpect(page.getByText('К оплате 123.45 RUB')).toBeVisible();
+      await page.getByRole('button', { name: 'Подтвердить email и получить QR' }).click();
+      await browserExpect(page.locator('canvas')).toBeVisible();
+      expect(bankPayment?.Amount).toBe(12345);
+      const bank = bankPayment!;
+      bank.Status = 'CONFIRMED';
+      const event = { ...bank, TerminalKey: terminal, Success: true };
+      const signed = { ...event, Password: bankPassword };
+      const token = createHash('sha256')
+        .update(
+          Object.keys(signed)
+            .sort()
+            .map((key) => String(signed[key as keyof typeof signed]))
+            .join(''),
+        )
+        .digest('hex');
+      const callback = await app.inject({
+        method: 'POST',
+        url: '/api/v1/payments/webhook/tbank',
+        payload: { ...event, Token: token },
+      });
+      expect(callback.body).toBe('OK');
+      await service.reconcile(bank.OrderId);
+      await page.getByRole('button', { name: 'Обновить статус' }).click();
+      await browserExpect(page.getByText('Оплата подтверждена, подписка оформлена.')).toBeVisible();
+      const [[record]] = await db.pool.execute<RowDataPacket[]>(
+        `SELECT p.application_status,p.status,o.name,s.id subscriptionId FROM payments p
+         JOIN organizations o ON o.id=p.organization_id
+         JOIN subscriptions s ON s.id=p.subscription_id WHERE p.order_id=?`,
+        [bank.OrderId],
+      );
+      expect(record).toMatchObject({
+        name: organization,
+        status: 'SUCCEEDED',
+        application_status: 'APPLIED',
+      });
+      await browserExpect
+        .poll(() => checkoutMail('confirmation'), { timeout: 15000 })
+        .toBe('delivered');
+    } finally {
+      await chrome?.close();
+      await vite?.close();
+      await app.close();
+      redis.disconnect();
+    }
+  },
+  65000,
+);

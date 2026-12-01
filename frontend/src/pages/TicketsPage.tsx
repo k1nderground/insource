@@ -197,6 +197,28 @@ export function TicketsPage() {
                     </select>
                   </label>
                 )}
+                {system && (
+                  <>
+                    {(
+                      [
+                        ['organizationId', 'Организация (UUID)'],
+                        ['clientId', 'Клиент (UUID)'],
+                        ['assigneeId', 'Исполнитель (UUID)'],
+                        ['createdFrom', 'Создан с'],
+                        ['createdTo', 'Создан по'],
+                      ] as const
+                    ).map(([field, label]) => (
+                      <label key={field}>
+                        {label}
+                        <input
+                          name={field}
+                          type={field.startsWith('created') ? 'date' : 'text'}
+                          defaultValue={params.get(field) || ''}
+                        />
+                      </label>
+                    ))}
+                  </>
+                )}
                 {selectedOrganization && (
                   <label>
                     Категория

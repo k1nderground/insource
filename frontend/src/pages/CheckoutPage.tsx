@@ -59,10 +59,10 @@ export function CheckoutPage() {
   useEffect(() => {
     const controller = new AbortController();
     if (tariffId)
-      void api<TariffView>(`/tariffs/${encodeURIComponent(tariffId)}`, {
+      void api<{ tariff: TariffView }>(`/tariffs/${encodeURIComponent(tariffId)}`, {
         signal: controller.signal,
       })
-        .then(setTariff)
+        .then((response) => setTariff(response.tariff))
         .catch((err) => {
           if (!controller.signal.aborted) setError(errorMessage(err));
         });

@@ -176,10 +176,30 @@ export async function registerPaymentRoutes(
         );
         const command = await db.transaction(async (tx) => {
           const current = await r.tariffs.admin(actor, tx, true);
-          return payments.refund(tx, id, current.user.id, input.operationId, input.reason);
+          const command = await payments.refund(
+            tx,
+            id,
+            current.user.id,
+            input.operationId,
+            input.reason,
+          );
+          if (command)
+            await payments.refundAudit(tx, id, current.user, input.reason, input.operationId);
+          return command;
         });
         if (command) await payments.sendRefund(command);
         else await payments.refreshRefund(input.operationId);
+        return reply.code(204).send();
+      });
+      a.post('/admin/:id/retry', async (req, reply) => {
+        http.csrf(req);
+        const actor = await http.authenticated(req);
+        const { id } = parse(z.object({ id: z.uuid() }), req.params);
+        const { reason } = parse(z.object({ reason: billingReason }).strict(), req.body);
+        await db.transaction(async (tx) => {
+          const current = await r.tariffs.admin(actor, tx, true);
+          await payments.requestReplay(tx, id, current.user, reason);
+        });
         return reply.code(204).send();
       });
       a.post('/webhook/tbank', { bodyLimit: 8192 }, async (req, reply) => {

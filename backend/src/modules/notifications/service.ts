@@ -85,6 +85,9 @@ export class NotificationsService {
             } else if (p.target === 'CLIENT_CONNECTIONS' && current.user.role === 'CLIENT') {
               target = '/organizations';
               allowed = true;
+            } else if (p.target === 'ORGANIZATION_ARCHIVE' && p.role === current.user.role) {
+              allowed = true;
+              if (typeof p.details === 'string') details = p.details.slice(0, 4000);
             } else if (p.target === 'SUBSCRIPTION' && current.user.role === 'ORG_DIRECTOR') {
               await this.runtime.organizations.managedAccess(current, p.resource, tx);
               target = '/organizations/' + p.resource + '/subscription';
