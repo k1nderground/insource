@@ -1,3 +1,4 @@
+import { ClientRating } from '../components/ClientRating';
 import { roleLabels } from '@insource/shared';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -75,6 +76,7 @@ export function ProfilePage() {
   }
   return (
     <WorkspaceLayout title="Ваш профиль">
+      {user.role === 'CLIENT' && <ClientRating />}
       {['PLATFORM_ADMIN', 'PLATFORM_SUPPORT'].includes(user.role) && (
         <p>
           <Link to="/billing/admin">Тарифы и подписки организаций</Link>

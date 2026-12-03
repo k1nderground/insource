@@ -1,3 +1,4 @@
+import { parsePlatformPolicy, policySettings, type PolicyKey } from '../../platform-policy.js';
 import { randomUUID } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
 import type { Database } from '../../database/index.js';
@@ -48,6 +49,66 @@ export class AdminSettings {
         reason,
         row.setting_value,
         value,
+      );
+    });
+  }
+
+  async policies() {
+    const [rows] = await this.db.pool.query<RowDataPacket[]>(
+      "SELECT setting_group,setting_key,setting_value,revision FROM platform_settings WHERE setting_group IN ('security','files')",
+    );
+    return Object.fromEntries(
+      (Object.keys(policySettings) as PolicyKey[]).map((key) => {
+        const row = rows.find(
+          (row) => row.setting_key === key && row.setting_group === policySettings[key].group,
+        );
+        return [
+          key,
+          {
+            value: parsePlatformPolicy(key, row?.setting_value),
+            revision: Number(row?.revision ?? 0),
+          },
+        ];
+      }),
+    );
+  }
+
+  async changePolicy(
+    context: AuthContext,
+    key: PolicyKey,
+    input: unknown,
+    revision: number,
+    reason: string,
+  ) {
+    const definition = policySettings[key];
+    const parsed = definition.schema.safeParse(input);
+    if (
+      !parsed.success ||
+      (key === 'max_file_size_bytes' && Number(input) > this.auth.config.STORAGE_MAX_BYTES)
+    )
+      throw new AppError(400, 'INVALID_INPUT', 'Value exceeds the approved policy bounds');
+    await this.db.transaction(async (tx) => {
+      const actor = await this.auth.writable(context, tx);
+      this.auth.authorize({ ...context, user: actor }, 'platform.write', true);
+      const [[row]] = await tx.execute<RowDataPacket[]>(
+        'SELECT id,setting_value,revision FROM platform_settings WHERE setting_group=? AND setting_key=? FOR UPDATE',
+        [definition.group, key],
+      );
+      if (!row || Number(row.revision) !== revision)
+        throw new AppError(409, 'ADMIN_CONFLICT', 'Reload settings before saving');
+      const value = key === 'allowed_mime_types' ? parsed.data : { value: parsed.data };
+      await tx.execute(
+        'UPDATE platform_settings SET setting_value=?,updated_by=?,revision=revision+1 WHERE id=?',
+        [JSON.stringify(value), actor.id, row.id],
+      );
+      await appendAdminAudit(
+        tx,
+        'admin.settings.' + key,
+        actor,
+        { type: 'PLATFORM_SETTING', id: row.id },
+        reason,
+        { value: parsePlatformPolicy(key, row.setting_value) },
+        { value: parsed.data },
       );
     });
   }

@@ -77,3 +77,15 @@ GET `/api/v1/notifications/`, GET `/api/v1/notifications/count`, POST `/:id/read
 ## Платёжные заказы и СБП
 
 Маршруты `/api/v1/payments` и условия доступа описаны в [PAYMENTS.md](PAYMENTS.md). Т-Банк подключается только в изолированном режиме DEMO.
+
+## Административная панель
+
+[ADMINISTRATION.md](ADMINISTRATION.md) описывает маршруты `/api/v1/admin`, доступ к глобальным карточкам тикетов, биллинг и административные финансовые операции.
+
+## Экспорт организаций
+
+API, права и фоновое выполнение описаны в [STAGE_11_VERIFICATION.md](STAGE_11_VERIFICATION.md). Раздел администратора доступен по `/admin/exports`.
+
+## Рейтинг клиентов
+
+Маршруты ratings, двухуровневая формула и правила анонимности описаны в [STAGE_12_VERIFICATION.md](STAGE_12_VERIFICATION.md).

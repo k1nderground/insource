@@ -22,8 +22,11 @@
     "@fastify/multipart": "^10.1.9",
     "@fastify/rate-limit": "^10.0.0",
     "@insource/shared": "*",
+    "archiver": "^8.0.0",
     "argon2": "^0.45.2",
     "bullmq": "^5.81.6",
+    "csv-stringify": "^6.9.0",
+    "exceljs": "^4.4.0",
     "fastify": "^5.12.8",
     "file-type": "^21.0.0",
     "ioredis": "^5.8.0",
@@ -34,6 +37,7 @@
     "zxcvbn": "^4.4.2"
   },
   "devDependencies": {
+    "@types/archiver": "^8.0.0",
     "@types/nodemailer": "^8.0.2",
     "@types/zxcvbn": "^4.4.5",
     "socket.io-client": "^4.8.1"

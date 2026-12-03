@@ -1,3 +1,5 @@
+import { ExportsService } from './modules/exports/index.js';
+import { createExportWorker } from './export-worker.js';
 import { startWorkerHeartbeat } from './worker-heartbeat.js';
 import { paymentRuntime } from './modules/payments/index.js';
 import { createSubscriptionWorker } from './subscription-worker.js';
@@ -37,6 +39,7 @@ const attachments = createAttachmentMaintenance(
   new LocalFileStorage({ ...config, STORAGE_ROOT: resolve(config.STORAGE_ROOT, 'attachments') }),
   logger,
 );
+const exports = createExportWorker(new ExportsService(db, identity, config), redis, logger);
 const payments = paymentRuntime(config, organizations);
 let pendingPaymentSweep: Promise<void> | undefined;
 const paymentTimer =
@@ -55,6 +58,7 @@ const stopHeartbeat = startWorkerHeartbeat(redis, config.MYSQL_DATABASE);
 
 installShutdown(async () => {
   stopHeartbeat();
+  await exports.close();
   if (paymentTimer) clearInterval(paymentTimer);
   await pendingPaymentSweep;
   await subscriptions.close();

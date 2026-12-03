@@ -1,8 +1,9 @@
+import { platformPolicy } from '../../platform-policy.js';
 import { appendNotificationEvent } from '../notifications/index.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import type { EventEmitter } from 'node:events';
-import type { ChatPage } from '@insource/shared';
+import { supportQueueAccessReason, type ChatPage, type ChatSupportQueue } from '@insource/shared';
 import { chatSendSchema, CHAT_LIMITS } from '@insource/shared';
 import type { AuthContext, AuthService } from '../auth/index.js';
 import { parse } from '../auth/index.js';
@@ -73,6 +74,54 @@ export class ChatService {
       bytes += Number(file.file_size_bytes);
     }
     await flush();
+  }
+  async supportQueue(actor: AuthContext, before?: string): Promise<ChatSupportQueue> {
+    this.auth.authorize(actor, 'platform.read');
+    if (actor.user.role !== 'PLATFORM_SUPPORT')
+      throw new AppError(403, 'FORBIDDEN', 'Platform support required');
+    return this.attachments.db.transaction(async (tx) => {
+      await appendTicketAudit(
+        tx,
+        'ticket.chat.support.queue.viewed',
+        actor.user,
+        '0',
+        null,
+        supportQueueAccessReason,
+      );
+      const items: ChatSupportQueue['items'] = [];
+      let cursor = before,
+        lastListed: string | null = null;
+      while (true) {
+        const [requests] = await tx.execute<RowDataPacket[]>(
+          `SELECT id,public_id,ticket_id,access_epoch,requested_at,support_user_id
+           FROM ticket_chat_support_requests
+           WHERE (support_user_id IS NULL OR support_user_id=?) ${cursor ? 'AND id<?' : ''}
+           ORDER BY id DESC LIMIT 40`,
+          cursor ? [actor.user.id, cursor] : [actor.user.id],
+        );
+        const tickets = await this.tickets.supportQueueTickets(
+          actor,
+          requests.map((r) => r.ticket_id),
+          tx,
+        );
+        for (const request of requests) {
+          const ticket = tickets.get(request.ticket_id);
+          if (!ticket || ticket.chat_access_epoch !== request.access_epoch) continue;
+          if (items.length === 20) return { items, nextCursor: lastListed };
+          items.push({
+            id: request.public_id,
+            ticketId: ticket.public_id,
+            title: ticket.title,
+            requestedAt: request.requested_at.toISOString(),
+            state: request.support_user_id ? 'ACTIVE' : 'REQUESTED',
+          });
+          lastListed = request.id;
+        }
+        if (requests.length < 40) break;
+        cursor = requests.at(-1)!.id;
+      }
+      return { items, nextCursor: null };
+    });
   }
   async requestRow(grant: CommunicationAccess, tx: PoolConnection) {
     const [r] = await tx.execute<RowDataPacket[]>(
@@ -238,6 +287,17 @@ export class ChatService {
         if ((error as { code?: string }).code !== 'ER_LOCK_DEADLOCK' || attempt >= 2) throw error;
       }
   }
+  async attachmentPolicy(tx?: PoolConnection) {
+    const query = tx ?? this.attachments.db.pool;
+    const [maxBytes, formats] = await Promise.all([
+      platformPolicy(query, 'max_file_size_bytes'),
+      platformPolicy(query, 'allowed_mime_types'),
+    ]);
+    return {
+      maxBytes: Math.min(maxBytes, this.auth.config.STORAGE_MAX_BYTES),
+      formats: formats.filter((mime) => this.auth.config.STORAGE_ALLOWED_MIME.includes(mime)),
+    };
+  }
   private async sendOnce(
     actor: AuthContext,
     id: string,
@@ -290,6 +350,13 @@ export class ChatService {
       }
       if (files.length && !grant.subscriptionAttachmentsAllowed)
         throw new AppError(403, 'FEATURE_UNAVAILABLE', 'Attachments unavailable');
+      if (files.length) {
+        const { maxBytes, formats } = await this.attachmentPolicy(tx);
+        if (files.some((file) => file.data.length > maxBytes))
+          throw new AppError(413, 'FILE_SIZE', 'Attachment policy limits exceeded');
+        if (files.some((file) => !formats.some((mime) => mime === file.mime)))
+          throw new AppError(415, 'FILE_TYPE', 'Unsupported file type');
+      }
       if (files.length) {
         await this.attachments.lock(tx);
         locked = true;

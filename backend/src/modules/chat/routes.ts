@@ -96,6 +96,21 @@ export async function registerChatRoutes(app: FastifyInstance, service: ChatServ
       }
     }
   });
+  app.get('/support/requests', async (req) => {
+    const { before } = parse(
+      z
+        .object({
+          before: z
+            .string()
+            .regex(/^[1-9]\d{0,19}$/)
+            .refine((value) => value.length < 20 || value <= '18446744073709551615')
+            .optional(),
+        })
+        .strict(),
+      req.query,
+    );
+    return service.supportQueue(await http.authenticated(req), before);
+  });
   for (const action of ['request', 'join'] as const)
     app.post(`/:id/support/${action}`, async (req) => {
       http.csrf(req);

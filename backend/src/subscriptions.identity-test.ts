@@ -20,7 +20,12 @@ import { buildApp } from './app.js';
 if (!process.env.IDENTITY_TEST_ENV) throw new Error('Dedicated IDENTITY_TEST_ENV required');
 loadEnvFile(process.env.IDENTITY_TEST_ENV);
 if (!process.env.MYSQL_DATABASE?.endsWith('_test')) throw new Error('Only *_test');
-const config = { ...parseConfig(process.env), MYSQL_DATABASE: 'insource_subscriptions_test' };
+const config = parseConfig({
+  ...process.env,
+  MYSQL_DATABASE: process.env.SUBSCRIPTION_TEST_DATABASE || 'insource_subscriptions_test',
+});
+if (!config.MYSQL_DATABASE.endsWith('subscriptions_test'))
+  throw new Error('Dedicated subscription test database required');
 if (!['localhost', '127.0.0.1'].includes(config.MYSQL_HOST))
   throw new Error('Local test database required');
 const logger = createLogger({ ...config, LOG_LEVEL: 'silent' }),

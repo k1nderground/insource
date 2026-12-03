@@ -37,6 +37,11 @@ const envSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASSWORD: z.string().optional(),
   SMTP_FROM: z.email().default('noreply@insource.test'),
+  SMTP_EXTRA_FROM: z
+    .string()
+    .default('')
+    .transform((value) => (value ? value.split(',').map((email) => email.trim()) : []))
+    .pipe(z.array(z.email().max(254)).max(15)),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),

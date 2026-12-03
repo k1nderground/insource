@@ -3,6 +3,8 @@ export default defineConfig({
   testDir: 'scripts/e2e',
   testMatch: [
     'chat.spec.mjs',
+    'support.spec.mjs',
+    'exports.spec.mjs',
     'notifications.spec.mjs',
     'subscriptions.spec.mjs',
     'payments.spec.mjs',

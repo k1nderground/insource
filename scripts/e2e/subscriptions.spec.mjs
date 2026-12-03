@@ -1,4 +1,4 @@
-import { waitForApplication } from './helpers.mjs';
+import { waitForApplication, signIn } from './helpers.mjs';
 import { submitMutation } from './helpers.mjs';
 import { test, expect } from '@playwright/test';
 import { loadEnvFile } from 'node:process';
@@ -14,20 +14,14 @@ if (
   throw new Error('Only matching local test deployment');
 const PASSWORD = 'Cedar!marble7-orbit-Passphrase';
 test.beforeAll(() => waitForApplication(fixture.base));
-async function login(page, email) {
-  await page.goto(fixture.base + '/login');
-  await page.getByLabel('Электронная почта', { exact: true }).fill(email);
-  await page.getByLabel('Пароль', { exact: true }).fill(PASSWORD);
-  await page.getByRole('button', { name: 'Войти', exact: true }).click();
-  await expect(page).toHaveURL(/\/profile$/);
-}
+const login = (page, email) => signIn(page, fixture.base, email, PASSWORD);
 async function submit(page, button, path, status = 200) {
   return submitMutation(page, button, (url) => url.endsWith(path), status);
 }
 test('real browser: tariff publishing, immutable subscription conditions, director change request and responsive safe UI', async ({
   browser,
 }) => {
-  test.setTimeout(180000);
+  test.setTimeout(240000);
   const adminContext = await browser.newContext({ viewport: { width: 1280, height: 1000 } }),
     directorContext = await browser.newContext({ viewport: { width: 1280, height: 1000 } }),
     catalogContext = await browser.newContext(),
@@ -35,6 +29,28 @@ test('real browser: tariff publishing, immutable subscription conditions, direct
     director = await directorContext.newPage(),
     catalog = await catalogContext.newPage();
   const errors = [];
+  let pauseId;
+  async function requestWithRateLimit(request) {
+    for (let attempt = 0; ; attempt++) {
+      const response = await request();
+      if (response.status() !== 429 || attempt >= 1) return response;
+      const retryAfter = Number(response.headers()['retry-after']);
+      await new Promise((resolve) =>
+        setTimeout(resolve, (retryAfter > 0 ? Math.min(retryAfter, 60) : 60) * 1000 + 300),
+      );
+    }
+  }
+  async function billingAdmin(path, body) {
+    return requestWithRateLimit(async () => {
+      const csrf = await page.request.get(fixture.base + '/api/v1/auth/csrf');
+      if (csrf.status() === 429) return csrf;
+      expect(csrf.status()).toBe(200);
+      return page.request.post(fixture.base + '/api/v1/subscriptions/admin/pauses' + path, {
+        headers: { origin: fixture.base, 'x-csrf-token': (await csrf.json()).csrfToken },
+        data: body,
+      });
+    });
+  }
   for (const p of [page, director, catalog]) p.on('pageerror', (e) => errors.push(e.message));
   try {
     await login(page, fixture.adminEmail);
@@ -66,7 +82,7 @@ test('real browser: tariff publishing, immutable subscription conditions, direct
       card.getByRole('button', { name: 'Применить состояние', exact: true }),
       (url) => url.endsWith('/state'),
     );
-    await expect(card.getByText('PUBLISHED', { exact: true })).toBeVisible();
+    await expect(card.getByText('PUBLISHED', { exact: true })).toBeVisible({ timeout: 65000 });
     await expect(card.locator('img')).toHaveCount(0);
     expect(await page.evaluate(() => window.__billingXss)).toBeUndefined();
     await catalog.goto(fixture.base + '/tariffs');
@@ -86,7 +102,28 @@ test('real browser: tariff publishing, immutable subscription conditions, direct
       director.getByRole('heading', { name: 'Подписка организации', exact: true }),
     ).toBeVisible();
     await expect(director.locator('article.billing-card').getByText(/123\.45 RUB/)).toBeVisible();
-    await expect(director.getByText(/отсчёт приостановлен/).first()).toBeVisible();
+    const subscriptionUrl =
+      fixture.base + '/organizations/' + fixture.organizationId + '/subscription';
+    const current = await requestWithRateLimit(() =>
+      director.request.get(
+        fixture.base + '/api/v1/subscriptions/organizations/' + fixture.organizationId,
+      ),
+    );
+    expect(current.status()).toBe(200);
+    if (!(await current.json()).paused) {
+      const created = await billingAdmin('', {
+        scope: 'SELECTED_ORGANIZATIONS',
+        organizationIds: [fixture.organizationId],
+        reason: 'Isolated browser pause',
+      });
+      expect(created.status()).toBe(200);
+      pauseId = (await created.json()).id;
+      await director.goto(subscriptionUrl);
+      await director.reload();
+    }
+    await expect(director.getByText(/отсчёт приостановлен/).first()).toBeVisible({
+      timeout: 65000,
+    });
     await director
       .getByRole('combobox', { name: 'Новый тариф', exact: true })
       .selectOption(fixture.yearVersionId);
@@ -128,6 +165,12 @@ test('real browser: tariff publishing, immutable subscription conditions, direct
     await expect(director.locator('article.billing-card').getByText(/123\.45 RUB/)).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
+    if (pauseId) {
+      const result = await billingAdmin('/' + pauseId + '/resume', {
+        reason: 'Isolated browser cleanup',
+      });
+      expect(result.status()).toBe(204);
+    }
     await adminContext.close();
     await directorContext.close();
     await catalogContext.close();

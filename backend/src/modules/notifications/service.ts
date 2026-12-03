@@ -71,7 +71,11 @@ export class NotificationsService {
         try {
           const p = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
           if (p?.role === current.user.role) {
-            if (p.target === 'TICKET') {
+            if (p.target === 'EXPORT' && current.user.role === 'PLATFORM_ADMIN') {
+              target = '/admin/exports';
+              allowed = true;
+              if (typeof p.details === 'string') details = p.details.slice(0, 1000);
+            } else if (p.target === 'TICKET') {
               await this.tickets.communicationAccess(
                 current,
                 p.resource,

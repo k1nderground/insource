@@ -67,12 +67,21 @@ export async function waitForApplication(base) {
   const url = new URL(base);
   if (url.hostname !== 'localhost' || url.port !== '8082')
     throw new Error('Dedicated localhost test stand required');
-  const deadline = Date.now() + 60000;
+  const deadline = Date.now() + 75000;
   while (Date.now() < deadline) {
     try {
       const r = await fetch(new URL('/api/v1/health/ready', url), {
         signal: AbortSignal.timeout(2000),
       });
+      const max = Number(r.headers.get('x-ratelimit-limit'));
+      const remaining = Number(r.headers.get('x-ratelimit-remaining'));
+      if (r.status === 429 || (max > 0 && remaining < max * 0.75)) {
+        const wait = Number(r.headers.get('retry-after') || r.headers.get('x-ratelimit-reset'));
+        await new Promise((resolve) =>
+          setTimeout(resolve, (wait > 0 ? Math.min(wait, 60) : 5) * 1000 + 300),
+        );
+        continue;
+      }
       const body = await r.json();
       if (
         r.status === 200 &&
@@ -87,4 +96,39 @@ export async function waitForApplication(base) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   throw new Error('Test stand did not become ready through Nginx');
+}
+
+/** Sign in through the UI and respect real throttling when suites share the test proxy. */
+export async function signIn(
+  page,
+  base,
+  email,
+  password,
+  entry = '/login',
+  destination = /\/profile$/,
+) {
+  await page.goto(base + entry);
+  await page.getByLabel('Электронная почта', { exact: true }).fill(email);
+  await page.getByLabel('Пароль', { exact: true }).fill(password);
+  const control = page.getByRole('button', { name: 'Войти', exact: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          (response.url().endsWith('/auth/login') && response.request().method() === 'POST') ||
+          (response.url().endsWith('/auth/csrf') && !response.ok()),
+      ),
+      control.click(),
+    ]);
+    if (response.status() === 429 && attempt === 0) {
+      const seconds = Number(response.headers()['retry-after']);
+      await new Promise((resolve) =>
+        setTimeout(resolve, (seconds > 0 ? Math.min(seconds, 60) : 60) * 1000 + 300),
+      );
+      continue;
+    }
+    expect(response.status(), 'Sign-in response status').toBe(200);
+    await expect(page).toHaveURL(destination);
+    return;
+  }
 }

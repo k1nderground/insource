@@ -97,10 +97,14 @@ try {
     { 'X-Forwarded-For': '203.0.113.55' },
   );
   assert.equal(login.status, 200);
-  assert.match(login.headers.get('set-cookie'), /HttpOnly/);
-  assert.match(login.headers.get('set-cookie'), /Secure/);
-  assert.match(login.headers.get('set-cookie'), /SameSite=Lax/);
-  assert.doesNotMatch(login.headers.get('set-cookie'), /Max-Age/);
+  const attributes = (login.headers.get('set-cookie') || '').split('; ').slice(1);
+  assert.ok(attributes.includes('HttpOnly'), 'Expected HttpOnly session cookie');
+  assert.equal(attributes.includes('Secure'), new URL(base).protocol === 'https:');
+  assert.ok(attributes.includes('SameSite=Lax'), 'Expected SameSite=Lax session cookie');
+  assert.ok(
+    !attributes.some((attribute) => attribute.startsWith('Max-Age=')),
+    'Session lifetime changed',
+  );
   const profile = await (await request('GET', '/users/me')).json();
   assert.equal(profile.user.role, 'CLIENT');
   assert.equal(profile.user.id, id);
@@ -199,7 +203,7 @@ try {
     { mode: 0o600 },
   );
   console.log(
-    'PASS real Nginx identity flow: CSRF, Secure cookie, server sessions, profile whitelist, trusted IP, SMTP email change, password recovery/reuse, password change, logout and secret-free logs.',
+    'PASS real Nginx identity flow: CSRF, transport-aware session cookie, server sessions, profile whitelist, trusted IP, SMTP email change, password recovery/reuse, password change, logout and secret-free logs.',
   );
   console.log(
     'Browser-only test fixture saved privately; no real or privileged account was created.',

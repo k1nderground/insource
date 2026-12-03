@@ -1,4 +1,4 @@
-import { waitForApplication } from './helpers.mjs';
+import { waitForApplication, signIn } from './helpers.mjs';
 import { submitChat, submitMutation } from './helpers.mjs';
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -17,13 +17,7 @@ if (
   throw new Error('Only isolated localhost stand');
 const PASSWORD = 'Cedar!marble7-orbit-Passphrase';
 test.beforeAll(() => waitForApplication(fixture.base));
-async function login(page, email) {
-  await page.goto(fixture.base + '/login');
-  await page.getByRole('textbox', { name: 'Электронная почта', exact: true }).fill(email);
-  await page.getByLabel('Пароль', { exact: true }).fill(PASSWORD);
-  await page.getByRole('button', { name: 'Войти', exact: true }).click();
-  await expect(page).toHaveURL(/\/profile$/);
-}
+const login = (page, email) => signIn(page, fixture.base, email, PASSWORD);
 test('notification center: private realtime, unread counter, read/hide/all, safe links, offline recovery and mobile', async ({
   browser,
 }) => {

@@ -1,8 +1,15 @@
+import { ExportsPanel } from './ExportsPanel';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { roleLabels, type Role } from '@insource/shared';
+import {
+  roleLabels,
+  supportQueueAccessReason,
+  type ChatSupportQueue,
+  type Role,
+} from '@insource/shared';
 import { WorkspaceLayout } from '../components/WorkspaceLayout';
 import { api, errorMessage } from '../api/client';
+import { useBranding } from '../features/BrandingProvider';
 import { useAuth } from '../features/auth/AuthProvider';
 import './admin.css';
 
@@ -11,12 +18,14 @@ const sections = [
   ['organizations', 'Организации'],
   ['users', 'Пользователи'],
   ['support', 'Сотрудники поддержки'],
+  ['support-requests', 'Запросы поддержки'],
   ['tickets', 'Тикеты'],
   ['tariffs', 'Тарифы'],
   ['subscriptions', 'Подписки'],
   ['finance', 'Финансы'],
   ['category-templates', 'Шаблоны категорий'],
   ['archive', 'Архив'],
+  ['exports', 'История экспортов'],
   ['settings', 'Настройки'],
   ['audit', 'Журнал действий'],
   ['diagnostics', 'Состояние системы'],
@@ -26,6 +35,8 @@ type Row = Record<string, string | number | boolean | null | undefined>;
 const labels: Record<string, string> = {
   id: 'Идентификатор',
   name: 'Название',
+  title: 'Тикет',
+  requestedAt: 'Время запроса',
   email: 'Почта',
   directorEmail: 'Почта директора',
   firstName: 'Имя',
@@ -424,7 +435,12 @@ function Entity({ section, id, canWrite }: { section: Section; id: string; canWr
             Тикеты и переписки
           </Link>
           <Link to={'/billing/admin/' + id}>Подписка и лимиты</Link>
-          {canWrite && <Link to={'/admin/finance?organizationId=' + id}>Платежи организации</Link>}
+          {canWrite && (
+            <>
+              <Link to={'/admin/finance?organizationId=' + id}>Платежи организации</Link>
+              <Link to={'/admin/exports?organizationId=' + id}>Экспорт</Link>
+            </>
+          )}
           {canWrite && record.directorId && (
             <Link to={'/admin/users/' + record.directorId}>Карточка директора</Link>
           )}
@@ -592,10 +608,14 @@ function Special({ section, canWrite }: { section: Section; canWrite: boolean })
   const path = section === 'support' ? '' : '/admin/' + section;
   const settings = useLoad<{
     branding: { name: string; revision: number };
-    minimumPasswordLength: number;
-    loginFailureLimit: number;
-    systemEmail: string;
-    fileSize: number;
+    policies: Record<string, { value: number | string[]; revision: number }>;
+    contact: { value: string | null; revision: number };
+    systemEmail: { value: string | null; revision: number };
+    senderOptions: string[];
+    defaultSender: string;
+    logoRevision: number;
+    logoMaxBytes: number;
+    storageMaxBytes: number;
     formats: string[];
     filesPerMessage: number;
     messageBytes: number;
@@ -615,7 +635,11 @@ function Special({ section, canWrite }: { section: Section; canWrite: boolean })
     setError('');
     try {
       await api(url, { method, body });
-      if (url === '/admin/settings/platform-name')
+      if (
+        url === '/admin/settings/platform-name' ||
+        url === '/admin/settings/logo' ||
+        url.endsWith('/platform_contact_email')
+      )
         window.dispatchEvent(new Event('insource:branding'));
       setNotice(success);
       setRevision((n) => n + 1);
@@ -667,45 +691,225 @@ function Special({ section, canWrite }: { section: Section; canWrite: boolean })
     if (!settings.data) return <p role="alert">{settings.error}</p>;
     const {
       branding,
-      fileSize,
+      policies,
+      storageMaxBytes,
       formats,
-      minimumPasswordLength,
-      loginFailureLimit,
       systemEmail,
+      contact,
+      senderOptions,
+      defaultSender,
+      logoRevision,
+      logoMaxBytes,
       filesPerMessage,
       messageBytes,
     } = settings.data;
+    const policyForm = (key: string, label: string, min?: number, max?: number) => {
+      const policy = policies[key]!;
+      const value = policy.value;
+      return (
+        <form
+          key={key + ':' + policy.revision}
+          aria-label={label}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            void save(
+              '/admin/settings/policies/' + key,
+              'PATCH',
+              {
+                revision: policy.revision,
+                reason: fields.get('reason'),
+                value:
+                  typeof value === 'number' ? Number(fields.get('value')) : fields.getAll('mime'),
+              },
+              'Настройка сохранена.',
+            );
+          }}
+        >
+          <fieldset disabled={!canWrite || busy}>
+            {typeof value === 'number' ? (
+              <label>
+                {label}
+                <input
+                  type="number"
+                  name="value"
+                  min={min}
+                  max={max}
+                  required
+                  defaultValue={
+                    key === 'max_file_size_bytes' ? Math.min(value, storageMaxBytes) : value
+                  }
+                />
+              </label>
+            ) : (
+              <>
+                <legend>{label}</legend>
+                {formats.map((mime) => (
+                  <label key={mime}>
+                    <input
+                      type="checkbox"
+                      name="mime"
+                      value={mime}
+                      defaultChecked={value.includes(mime)}
+                    />{' '}
+                    {mime}
+                  </label>
+                ))}
+              </>
+            )}
+            {canWrite && (
+              <>
+                <label>
+                  Основание
+                  <input name="reason" required minLength={10} maxLength={1000} />
+                </label>
+                <button>Сохранить</button>
+              </>
+            )}
+          </fieldset>
+        </form>
+      );
+    };
     return (
       <>
         {notices}
         <section>
           <h2>Безопасность</h2>
-          <dl>
-            <dt>Сессия</dt>
-            <dd>До выхода или серверного отзыва</dd>
-            <dt>Минимальная длина пароля</dt>
-            <dd>{minimumPasswordLength} символов</dd>
-            <dt>Попыток до временной блокировки</dt>
-            <dd>{loginFailureLimit}</dd>
-          </dl>
+          <p>Сессия действует до выхода или серверного отзыва.</p>
+          {policyForm('minimum_password_length', 'Минимальная длина пароля', 10, 128)}
+          {policyForm('failed_login_limit', 'Попыток до временной блокировки', 1, 5)}
         </section>
         <section>
           <h2>Вложения</h2>
-          <dl>
-            <dt>Максимальный размер файла</dt>
-            <dd>{fileSize / 1048576} MiB</dd>
-            <dt>Разрешённые форматы</dt>
-            <dd>{formats.join(', ')}</dd>
-            <dt>На сообщение</dt>
-            <dd>
-              До {filesPerMessage} файлов, {messageBytes / 1048576} MiB суммарно
-            </dd>
-            <dt>Квота организации</dt>
-            <dd>Без общей квоты</dd>
-          </dl>
+          <p>
+            До {filesPerMessage} файлов, {messageBytes / 1048576} MiB на сообщение. Квоты
+            организации нет.
+          </p>
+          {policyForm(
+            'max_file_size_bytes',
+            'Максимальный размер файла (байт)',
+            1,
+            storageMaxBytes,
+          )}
+          {policyForm('allowed_mime_types', 'Разрешённые форматы')}
         </section>
         <h2>Общие настройки</h2>
-        <p>Адрес системной почты — {systemEmail}</p>
+        {(
+          [
+            ['platform_contact_email', 'Контактная почта', contact],
+            ['system_email', 'Системная почта', systemEmail],
+          ] as const
+        ).map(([key, label, setting]) => (
+          <form
+            key={key + ':' + setting.revision}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              void save(
+                '/admin/settings/general/' + key,
+                'PATCH',
+                {
+                  value: fields.get('email') || null,
+                  revision: setting.revision,
+                  reason: fields.get('reason'),
+                },
+                'Адрес сохранён.',
+              );
+            }}
+          >
+            <fieldset disabled={!canWrite || busy}>
+              <label>
+                {label}
+                {key === 'system_email' ? (
+                  <select name="email" defaultValue={setting.value ?? ''}>
+                    <option value="">По умолчанию ({defaultSender})</option>
+                    {senderOptions.map((sender) => (
+                      <option key={sender} value={sender}>
+                        {sender}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="email"
+                    name="email"
+                    maxLength={254}
+                    defaultValue={setting.value ?? ''}
+                  />
+                )}
+              </label>
+              {canWrite && (
+                <>
+                  <label>
+                    Основание
+                    <input name="reason" required minLength={10} maxLength={1000} />
+                  </label>
+                  <button>Сохранить</button>
+                </>
+              )}
+            </fieldset>
+          </form>
+        ))}
+        {canWrite && (
+          <form
+            key={'logo:' + logoRevision}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              const file = fields.get('logo');
+              const remove =
+                (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'remove';
+              const payload = { revision: logoRevision, reason: fields.get('reason') };
+              if (remove) {
+                void save(
+                  '/admin/settings/logo',
+                  'PUT',
+                  { ...payload, image: null },
+                  'Логотип удалён.',
+                );
+                return;
+              }
+              if (
+                !(file instanceof File) ||
+                !file.size ||
+                file.size > logoMaxBytes ||
+                !['image/png', 'image/jpeg'].includes(file.type)
+              ) {
+                setError('Выберите PNG или JPEG размером до ' + logoMaxBytes / 1024 + ' KiB.');
+                return;
+              }
+              const reader = new FileReader();
+              reader.onerror = () => setError('Не удалось открыть изображение.');
+              reader.onload = () => {
+                const base64 = String(reader.result).split(',')[1];
+                void save(
+                  '/admin/settings/logo',
+                  'PUT',
+                  {
+                    ...payload,
+                    image: { mime: file.type, base64 },
+                  },
+                  'Логотип сохранён.',
+                );
+              };
+              reader.readAsDataURL(file);
+            }}
+          >
+            <fieldset disabled={busy}>
+              <legend>Логотип</legend>
+              <label>
+                Изображение
+                <input type="file" name="logo" accept="image/png,image/jpeg" />
+              </label>
+              <label>
+                Основание
+                <input name="reason" required minLength={10} maxLength={1000} />
+              </label>
+              <button value="save">Загрузить логотип</button>
+              <button value="remove">Убрать логотип</button>
+            </fieldset>
+          </form>
+        )}
         <form
           key={branding.revision}
           onSubmit={(e) => {
@@ -982,6 +1186,60 @@ function Directory({ section, canWrite }: { section: Section; canWrite: boolean 
   );
 }
 
+function SupportQueue() {
+  const { contactEmail } = useBranding();
+  const [params, setParams] = useSearchParams();
+  const [revision, revise] = useState(0);
+  const before = params.get('before');
+  const query = before ? '?before=' + encodeURIComponent(before) : '';
+  const result = useLoad<ChatSupportQueue>('/chat/support/requests' + query, revision);
+  return (
+    <>
+      <div className="workspace-actions">
+        <button type="button" onClick={() => revise((value) => value + 1)}>
+          Обновить
+        </button>
+        {contactEmail && <a href={'mailto:' + contactEmail}>Передать администратору</a>}
+      </div>
+      {!result ? (
+        <p role="status">Загружаем запросы…</p>
+      ) : !result.data ? (
+        <p role="alert">{result.error}</p>
+      ) : result.data.items.length ? (
+        <Table
+          items={result.data.items.map((row) => ({
+            ...row,
+            status: row.state === 'REQUESTED' ? 'Ожидает подключения' : 'Вы участвуете',
+          }))}
+          keys={['title', 'requestedAt', 'status']}
+          href={(row) =>
+            '/tickets/' +
+            row.ticketId +
+            '?platformReason=' +
+            encodeURIComponent(supportQueueAccessReason)
+          }
+        />
+      ) : (
+        <p>Нет доступных запросов на участие в переписке.</p>
+      )}
+      {(before || result?.data?.nextCursor) && (
+        <nav className="workspace-actions" aria-label="Страницы запросов поддержки">
+          {before && (
+            <button type="button" onClick={() => setParams({})}>
+              К началу
+            </button>
+          )}
+          {result?.data?.nextCursor && (
+            <button type="button" onClick={() => setParams({ before: result.data!.nextCursor! })}>
+              Далее
+            </button>
+          )}
+        </nav>
+      )}
+    </>
+  );
+}
+
 export function AdminPage() {
   const { user } = useAuth();
   const route = useParams(),
@@ -1000,7 +1258,9 @@ export function AdminPage() {
     <WorkspaceLayout title={section?.[1] ?? 'Администрирование'} variant="wide">
       <nav className="admin-nav" aria-label="Разделы административной панели">
         {sections
-          .filter(([key]) => admin || key !== 'finance')
+          .filter(([key]) =>
+            key === 'support-requests' ? support : admin || !['finance', 'exports'].includes(key),
+          )
           .map(([key, name]) => {
             const to =
               key === 'overview'
@@ -1018,8 +1278,14 @@ export function AdminPage() {
           })}
       </nav>
       {user?.readOnly && <p className="notice">Аккаунт доступен только для чтения.</p>}
-      {!section || (!admin && section[0] === 'finance') ? (
+      {!section ||
+      (!admin && ['finance', 'exports'].includes(section[0])) ||
+      (!support && section[0] === 'support-requests') ? (
         <p role="alert">Раздел недоступен.</p>
+      ) : section[0] === 'exports' ? (
+        <ExportsPanel />
+      ) : section[0] === 'support-requests' ? (
+        <SupportQueue />
       ) : section[0] === 'overview' ? (
         <>
           <form

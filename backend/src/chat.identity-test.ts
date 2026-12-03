@@ -557,6 +557,14 @@ it('attachment retry does not duplicate files or metadata', async () => {
 });
 it('support requires a party request and retains participation until closure, not page departure', async () => {
   let t = await accepted();
+  const queuePath = '/chat/support/requests';
+  const queue = async () => {
+    const response = await support.browser.request('GET', queuePath);
+    expect(response.statusCode).toBe(200);
+    return response.json().items;
+  };
+  expect((await client.browser.request('GET', queuePath)).statusCode).toBe(403);
+  expect(await queue()).not.toContainEqual(expect.objectContaining({ ticketId: t.id }));
   expect((await page(support, t, undefined, true)).statusCode).toBe(200);
   expect((await send(support, t, undefined, 'no', randomUUID(), true)).statusCode).toBe(403);
   expect(
@@ -567,10 +575,16 @@ it('support requires a party request and retains participation until closure, no
     (await client.browser.request('POST', path(t, undefined, false, '/support/request'), {}))
       .statusCode,
   ).toBe(200);
+  expect(await queue()).toContainEqual(
+    expect.objectContaining({ ticketId: t.id, state: 'REQUESTED' }),
+  );
   expect(
     (await support.browser.request('POST', path(t, undefined, true, '/support/join'), {}))
       .statusCode,
   ).toBe(200);
+  expect(await queue()).toContainEqual(
+    expect.objectContaining({ ticketId: t.id, state: 'ACTIVE' }),
+  );
   expect(
     (await send(support, t, undefined, 'Support reply', randomUUID(), true)).json().message,
   ).toMatchObject({ type: 'SUPPORT', author: { role: 'PLATFORM_SUPPORT' } });
@@ -583,7 +597,16 @@ it('support requires a party request and retains participation until closure, no
   expect((await send(support, t, undefined, 'expired grant', randomUUID(), true)).statusCode).toBe(
     403,
   );
-  expect((await page(support, t, undefined, true)).statusCode).toBe(200);
+  expect(await queue()).not.toContainEqual(expect.objectContaining({ ticketId: t.id }));
+  const history = await page(support, t, undefined, true);
+  expect(history.statusCode).toBe(200);
+  expect(history.json().messages).toContainEqual(
+    expect.objectContaining({
+      body: 'Support reply',
+      type: 'SUPPORT',
+      author: expect.objectContaining({ role: 'PLATFORM_SUPPORT' }),
+    }),
+  );
 });
 it('preserves literal XSS text and filenames as inert data, never HTML markup rendering', async () => {
   const t = await accepted(),

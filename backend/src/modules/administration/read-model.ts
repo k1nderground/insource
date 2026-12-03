@@ -161,18 +161,20 @@ export class AdminReadModel {
         `SELECT provider_code provider,currency,status,COUNT(*) count,
        CAST(SUM(CASE WHEN confirmed_at>=? AND confirmed_at<DATE_ADD(?,INTERVAL 1 DAY)
        AND status IN ('SUCCEEDED','REFUNDED','PARTIALLY_REFUNDED') THEN amount ELSE 0 END) AS CHAR) received
-       FROM payments WHERE created_at<DATE_ADD(?,INTERVAL 1 DAY) AND (created_at>=? OR confirmed_at>=?)
+       FROM payments WHERE (created_at>=? AND created_at<DATE_ADD(?,INTERVAL 1 DAY))
+       OR (confirmed_at>=? AND confirmed_at<DATE_ADD(?,INTERVAL 1 DAY))
        GROUP BY provider_code,currency,status`,
-        [from, to, to, from, from],
+        [from, to, from, to, from, to],
       ),
       this.query(
         `SELECT p.provider_code provider,r.currency,r.status,COUNT(*) count,
        CAST(SUM(CASE WHEN r.status='SUCCEEDED' AND r.processed_at>=? AND r.processed_at<DATE_ADD(?,INTERVAL 1 DAY)
        THEN r.amount ELSE 0 END) AS CHAR) returned
        FROM refunds r JOIN payments p ON p.id=r.payment_id
-       WHERE r.created_at<DATE_ADD(?,INTERVAL 1 DAY) AND (r.created_at>=? OR r.processed_at>=?)
+       WHERE (r.created_at>=? AND r.created_at<DATE_ADD(?,INTERVAL 1 DAY))
+       OR (r.processed_at>=? AND r.processed_at<DATE_ADD(?,INTERVAL 1 DAY))
        GROUP BY p.provider_code,r.currency,r.status`,
-        [from, to, to, from, from],
+        [from, to, from, to, from, to],
       ),
       this.query(
         `SELECT DATE_FORMAT(confirmed_at,'%Y-%m-%d') day,provider_code provider,currency,
@@ -208,7 +210,7 @@ export class AdminReadModel {
     return { order, events, refunds };
   }
 
-  async userDetail(id: string) {
+  async userDetail(id: string, finance: boolean) {
     const d = directories.users;
     const [user] = await this.query(`SELECT ${d.fields} FROM ${d.from} WHERE u.public_id=?`, [id]);
     if (!user) return undefined;
@@ -221,7 +223,7 @@ export class AdminReadModel {
         [id],
       ),
       this.query(
-        'SELECT a.id,a.action_key action,a.result status,a.created_at createdAt FROM audit_logs a JOIN users u ON u.id=a.actor_user_id WHERE u.public_id=? ORDER BY a.id DESC LIMIT 50',
+        `SELECT a.id,a.action_key action,a.result status,a.created_at createdAt FROM audit_logs a JOIN users u ON u.id=a.actor_user_id WHERE u.public_id=? ${finance ? '' : "AND a.entity_type NOT IN ('PAYMENT','REFUND') AND a.action_key NOT LIKE 'admin.finance.%'"} ORDER BY a.id DESC LIMIT 50`,
         [id],
       ),
     ]);

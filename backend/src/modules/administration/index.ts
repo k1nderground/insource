@@ -1,11 +1,8 @@
+import { AdminBranding, LOGO_MAX_BYTES } from './branding.js';
+import { allowedSenders, generalSetting, generalSettings } from '../../general-settings.js';
+import { policySettings, type PolicyKey } from '../../platform-policy.js';
 import { z } from 'zod';
-import {
-  CHAT_LIMITS,
-  LOGIN_FAILURE_LIMIT,
-  PASSWORD_MIN_LENGTH,
-  emailSchema,
-  roles,
-} from '@insource/shared';
+import { CHAT_LIMITS, emailSchema, roles } from '@insource/shared';
 import type { RowDataPacket } from 'mysql2/promise';
 import type { BackendModule } from '../contracts.js';
 import { identityHttp, parse, type AuthContext } from '../auth/index.js';
@@ -45,7 +42,8 @@ export const administrationModule: BackendModule = {
     if (!auth || !runtime) return;
     const db = runtime.organizations.db,
       read = new AdminReadModel(db),
-      settings = new AdminSettings(db, auth);
+      settings = new AdminSettings(db, auth),
+      branding = new AdminBranding(db, auth);
     const http = identityHttp(auth);
     const requireFinance = (actor: AuthContext) => {
       if (actor.user.role !== 'PLATFORM_ADMIN')
@@ -54,7 +52,29 @@ export const administrationModule: BackendModule = {
     app.addHook('onSend', async (_req, reply) => {
       reply.header('Cache-Control', 'no-store');
     });
-    app.get('/branding', async () => ({ name: (await settings.branding()).name }));
+    app.get('/branding', async () => {
+      const [name, contact, logo] = await Promise.all([
+        settings.branding(),
+        generalSetting(db.pool, 'platform_contact_email'),
+        generalSetting(db.pool, 'platform_logo'),
+      ]);
+      return {
+        name: name.name,
+        contactEmail: contact.value,
+        logoUrl: logo.value ? '/api/v1/admin/branding/logo?r=' + logo.revision : null,
+      };
+    });
+    app.get('/branding/logo', async (_req, reply) => {
+      let logo: Awaited<ReturnType<AdminBranding['logo']>>;
+      try {
+        logo = await branding.logo();
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw missing();
+        throw error;
+      }
+      if (!logo) throw missing();
+      return reply.type(logo.mime).send(Buffer.from(logo.data));
+    });
     await app.register(async (secured) => {
       const actors = new WeakMap<object, AuthContext>();
       secured.addHook('preHandler', async (req) => {
@@ -99,7 +119,7 @@ export const administrationModule: BackendModule = {
           table: 'users',
           key: 'public_id',
           entity: 'USER',
-          get: (id: string) => read.userDetail(id),
+          get: (id: string, finance: boolean) => read.userDetail(id, finance),
         },
         finance: {
           table: 'payments',
@@ -132,7 +152,7 @@ export const administrationModule: BackendModule = {
               platformReason,
             );
           });
-          const record = await detail.get(id);
+          const record = await detail.get(id, principal.user.role === 'PLATFORM_ADMIN');
           if (!record) throw missing();
           return record;
         });
@@ -154,6 +174,13 @@ export const administrationModule: BackendModule = {
         const projection = (value: unknown) => {
           const data: unknown = typeof value === 'string' ? JSON.parse(value) : value;
           if (!data || typeof data !== 'object') return null;
+          const policy = Object.keys(policySettings).find(
+            (key) => row.action === 'admin.settings.' + key,
+          ) as PolicyKey | undefined;
+          if (policy && 'value' in data) {
+            const result = policySettings[policy].schema.safeParse(data.value);
+            return result.success ? JSON.stringify(result.data) : null;
+          }
           const safe = Object.fromEntries(
             Object.entries(data).filter(
               ([key, item]) =>
@@ -250,16 +277,91 @@ export const administrationModule: BackendModule = {
       });
       secured.get('/settings', async () => ({
         branding: await settings.branding(),
+        policies: await settings.policies(),
         sessionLifetime: null,
-        minimumPasswordLength: PASSWORD_MIN_LENGTH,
-        loginFailureLimit: LOGIN_FAILURE_LIMIT,
-        systemEmail: auth.config.SMTP_FROM,
-        fileSize: Math.min(CHAT_LIMITS.fileBytes, auth.config.STORAGE_MAX_BYTES),
+        contact: await generalSetting(db.pool, 'platform_contact_email'),
+        systemEmail: await generalSetting(db.pool, 'system_email'),
+        senderOptions: allowedSenders(auth.config),
+        defaultSender: auth.config.SMTP_FROM,
+        logoRevision: (await generalSetting(db.pool, 'platform_logo')).revision,
+        logoMaxBytes: LOGO_MAX_BYTES,
+        storageMaxBytes: Math.min(CHAT_LIMITS.fileBytes, auth.config.STORAGE_MAX_BYTES),
         formats: CHAT_LIMITS.mime.filter((mime) => auth.config.STORAGE_ALLOWED_MIME.includes(mime)),
         messageBytes: CHAT_LIMITS.messageBytes,
         filesPerMessage: CHAT_LIMITS.files,
         attachmentQuota: null,
       }));
+      secured.patch('/settings/policies/:key', async (req, reply) => {
+        const { key } = parse(
+          z.object({ key: z.enum(Object.keys(policySettings) as PolicyKey[]) }),
+          req.params,
+        );
+        const input = parse(
+          z.object({ value: z.unknown(), revision: z.number().int().positive(), reason }).strict(),
+          req.body,
+        );
+        await settings.changePolicy(actor(req), key, input.value, input.revision, input.reason);
+        return reply.code(204).send();
+      });
+      secured.patch('/settings/general/:key', async (req, reply) => {
+        const { key } = parse(
+          z.object({ key: z.enum(['platform_contact_email', 'system_email']) }),
+          req.params,
+        );
+        const input = parse(
+          z
+            .object({
+              value: generalSettings[key],
+              revision: z.number().int().nonnegative(),
+              reason,
+            })
+            .strict(),
+          req.body,
+        );
+        if (
+          key === 'system_email' &&
+          input.value &&
+          !allowedSenders(auth.config).includes(input.value)
+        )
+          throw new AppError(
+            400,
+            'INVALID_INPUT',
+            'System sender has not been configured by the operator',
+          );
+        await branding.update(actor(req), key, input.value, input.revision, input.reason);
+        return reply.code(204).send();
+      });
+      secured.put(
+        '/settings/logo',
+        { bodyLimit: 4 * Math.ceil(LOGO_MAX_BYTES / 3) + 6000 },
+        async (req, reply) => {
+          const input = parse(
+            z
+              .object({
+                image: z
+                  .object({
+                    mime: z.enum(['image/png', 'image/jpeg']),
+                    base64: z.base64().max(4 * Math.ceil(LOGO_MAX_BYTES / 3)),
+                  })
+                  .strict()
+                  .nullable(),
+                revision: z.number().int().nonnegative(),
+                reason,
+              })
+              .strict(),
+            req.body,
+          );
+          await branding.replaceLogo(
+            actor(req),
+            input.image
+              ? { mime: input.image.mime, data: Buffer.from(input.image.base64, 'base64') }
+              : null,
+            input.revision,
+            input.reason,
+          );
+          return reply.code(204).send();
+        },
+      );
       secured.patch('/settings/platform-name', async (req, reply) => {
         const input = parse(
           z
@@ -315,3 +417,5 @@ export const administrationModule: BackendModule = {
     });
   },
 };
+
+export { exportData } from './export-read-model.js';

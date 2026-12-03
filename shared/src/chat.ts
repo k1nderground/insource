@@ -52,3 +52,16 @@ export const CHAT_LIMITS = {
   files: 5,
   mime: ['image/png', 'image/jpeg', 'application/pdf', 'text/plain'],
 } as const;
+
+export interface ChatSupportQueue {
+  items: {
+    id: string;
+    ticketId: string;
+    title: string;
+    requestedAt: string;
+    state: 'REQUESTED' | 'ACTIVE';
+  }[];
+  nextCursor: string | null;
+}
+
+export const supportQueueAccessReason = 'Обработка запроса на участие технической поддержки';

@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { buildApp } from './app.js';
 import { MailService } from './mail/service.js';
 import { registerPaymentRoutes } from './modules/payments/routes.js';
@@ -47,10 +49,13 @@ beforeAll(async () => {
 });
 afterAll(() => db.close());
 
-function fixture(createService?: (provider: PaymentProvider) => PaymentsService) {
+function fixture(
+  createService?: (provider: PaymentProvider) => PaymentsService,
+  code = 'checkout-test',
+) {
   let facts: PaymentFacts;
   const provider = {
-    code: 'checkout-test',
+    code,
     createPayment: vi.fn<PaymentProvider['createPayment']>(async (input) => {
       facts = {
         orderId: input.orderId,
@@ -597,3 +602,78 @@ it.runIf(process.env.PAYMENT_BROWSER_TEST === '1')(
   },
   65000,
 );
+
+it('resumes a captured operation after an abandoned reconciliation lease', async () => {
+  const { service, provider, create, token, modify } = fixture(
+    undefined,
+    'checkout-lease-' + randomUUID(),
+  );
+  const id = await create();
+  await service.guest(id, token, true);
+  await service.start(id);
+  modify({ status: 'SUCCEEDED' });
+  await service.receiveWebhook({});
+  const child = spawn(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '--input-type=module',
+      '-e',
+      `
+      import { createDatabase } from './backend/src/database/index.ts';
+      import { parseConfig } from './backend/src/config.ts';
+      import { PaymentsService } from './backend/src/modules/payments/service.ts';
+      const config = parseConfig(process.env);
+      if (!config.MYSQL_DATABASE.endsWith('_test')) process.exit(1);
+      const db = createDatabase(config);
+      const service = new PaymentsService(db, { code: process.env.PAYMENT_TEST_PROVIDER_CODE }, async () => {
+        process.send('leased');
+        await new Promise(() => {});
+      });
+      await service.reconcileDue();
+    `,
+    ],
+    {
+      env: { ...process.env, PAYMENT_TEST_PROVIDER_CODE: provider.code },
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    },
+  );
+  const exit = once(child, 'exit');
+  try {
+    const [message] = await Promise.race([
+      once(child, 'message', { signal: AbortSignal.timeout(10000) }),
+      exit,
+    ]);
+    expect(message).toBe('leased');
+  } finally {
+    child.kill('SIGKILL');
+  }
+  expect(await exit).toEqual([null, 'SIGKILL']);
+  const address = randomUUID() + '@payments.test';
+  const [director] = await db.pool.execute<ResultSetHeader>(
+    "INSERT INTO users(public_id,role,email,email_normalized) VALUES (?,'ORG_DIRECTOR',?,?)",
+    [randomUUID(), address, address],
+  );
+  const [org] = await db.pool.execute<ResultSetHeader>(
+    'INSERT INTO organizations(public_id,name,director_user_id) VALUES (?,?,?)',
+    [randomUUID(), 'Isolated recovery result', director.insertId],
+  );
+  const recover = vi.fn(async () => ({ organizationId: String(org.insertId) }));
+  const restarted = new PaymentsService(db, provider, recover);
+  await restarted.reconcileDue();
+  expect(recover).not.toHaveBeenCalled();
+  await db.pool.execute(
+    'UPDATE payments SET next_check_at=DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 1 SECOND) WHERE order_id=?',
+    [id],
+  );
+  await restarted.reconcileDue();
+  await restarted.reconcileDue();
+  expect(recover).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ confirmationId: 'checkout:' + id }),
+  );
+  expect(await service.guest(id, token)).toMatchObject({
+    status: 'SUCCEEDED',
+    applicationStatus: 'APPLIED',
+  });
+});

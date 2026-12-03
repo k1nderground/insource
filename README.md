@@ -112,3 +112,7 @@ docker compose -p insource-nginx-verify -f docker-compose.yml -f docker-compose.
 Этап 8: [платёжные заказы и Т-Банк СБП](documentation/PAYMENTS.md), [результаты проверки](documentation/STAGE_8_VERIFICATION.md).
 
 Этап 9: [административная панель](documentation/ADMINISTRATION.md) и [результаты проверки](documentation/STAGE_9_VERIFICATION.md).
+
+Этап 11 — [архив и экспорт организаций](documentation/STAGE_11_VERIFICATION.md).
+
+Этап 12 — [рейтинг клиентов](documentation/STAGE_12_VERIFICATION.md).

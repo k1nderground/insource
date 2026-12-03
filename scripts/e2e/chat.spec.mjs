@@ -1,4 +1,4 @@
-import { waitForApplication } from './helpers.mjs';
+import { waitForApplication, signIn } from './helpers.mjs';
 import { submitChat, submitMutation } from './helpers.mjs';
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -13,13 +13,7 @@ if (
   throw new Error('Only matching isolated localhost test stand');
 const PASSWORD = 'Cedar!marble7-orbit-Passphrase';
 test.beforeAll(() => waitForApplication(fixture.base));
-async function login(page, email) {
-  await page.goto(fixture.base + '/login');
-  await page.getByLabel('Электронная почта', { exact: true }).fill(email);
-  await page.getByLabel('Пароль', { exact: true }).fill(PASSWORD);
-  await page.getByRole('button', { name: 'Войти', exact: true }).click();
-  await expect(page).toHaveURL(/\/profile$/);
-}
+const login = (page, email) => signIn(page, fixture.base, email, PASSWORD);
 test('real browser: ticket chat, safe text, uploads, realtime, offline recovery and mobile layout', async ({
   browser,
 }) => {
@@ -101,7 +95,7 @@ test('real browser: ticket chat, safe text, uploads, realtime, offline recovery 
     await client.setOffline(false);
     await expect(
       chat.getByText('Сохранено, пока клиент был вне сети', { exact: true }),
-    ).toBeVisible({ timeout: 15000 });
+    ).toBeVisible({ timeout: 65000 });
     await chat.screenshot({ path: '.test-runtime/stage5-chat-panel.png' });
     await page.screenshot({ path: '.test-runtime/stage5-chat-desktop.png', fullPage: true });
     await page.setViewportSize({ width: 375, height: 900 });

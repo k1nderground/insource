@@ -23,6 +23,16 @@ export const billingNotices = [
 export const notificationEventSchema = z.discriminatedUnion('kind', [
   z
     .object({
+      kind: z.literal('export.completed'),
+      organizationId: id,
+      actorId: z.null(),
+      recipientId: id,
+      exportId: z.uuid(),
+      details: z.string().max(1000),
+    })
+    .strict(),
+  z
+    .object({
       kind: z.literal('organization.archive'),
       organizationId: id,
       actorId: id,
@@ -88,6 +98,7 @@ export const notificationEventSchema = z.discriminatedUnion('kind', [
 ]);
 export type NotificationEvent = z.infer<typeof notificationEventSchema>;
 export const notificationTypes = [
+  'EXPORT_COMPLETED',
   'ORGANIZATION_ARCHIVED',
   'ORGANIZATION_RESTORED',
   'TICKET_ACCEPTED',
@@ -116,6 +127,7 @@ export const notificationTypes = [
 ] as const;
 export type NotificationType = (typeof notificationTypes)[number];
 export const notificationLabels: Record<NotificationType, string> = {
+  EXPORT_COMPLETED: 'Экспорт организации завершён',
   ORGANIZATION_ARCHIVED: 'Организация архивирована',
   ORGANIZATION_RESTORED: 'Организация восстановлена',
   TARIFF_CHANGE_7: 'Через 7 дней изменятся условия тарифа',

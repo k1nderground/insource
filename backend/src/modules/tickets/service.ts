@@ -60,6 +60,27 @@ export class TicketsService {
       tx: PoolConnection,
     ) => Promise<void>,
   ) {}
+  async supportQueueTickets(actor: AuthContext, ids: string[], tx: PoolConnection) {
+    this.auth.authorize(actor, 'platform.read');
+    if (!ids.length) return new Map<string, TicketRow>();
+    const tickets = await this.repo.supportQueueTickets(ids, tx);
+    const organizations = await this.runtime.organizations.connectionSummaries(
+      [
+        ...new Set(
+          tickets.flatMap((ticket) => (ticket.organization_id ? [ticket.organization_id] : [])),
+        ),
+      ],
+      tx,
+    );
+    const active = new Set(
+      organizations.filter((org) => org.status === 'ACTIVE').map((org) => String(org.id)),
+    );
+    return new Map(
+      tickets
+        .filter((ticket) => active.has(ticket.organization_id!))
+        .map((ticket) => [ticket.id, ticket]),
+    );
+  }
   /** Public policy boundary for chat/files; callers must use this inside their transaction. */
   async communicationAccess(
     actor: AuthContext,
@@ -492,6 +513,42 @@ export class TicketsService {
     return () => {
       for (const event of events) publishTicketEvent(this.events, event, this.logger);
     };
+  }
+  async ratingAccess(
+    actor: AuthContext,
+    id: string,
+    scope: TicketScope,
+    tx: PoolConnection,
+    write = false,
+  ) {
+    const access = await this.access(actor, id, scope, tx, write);
+    const history = access.tenant
+      ? await this.assignments.history(access.row.id, access.tenant, tx)
+      : [];
+    const participated = history.some((row) => row.assigned_user_id === actor.user.id);
+    const transferred = history.some(
+      (row) => row.assigned_user_id === actor.user.id && row.status === 'SUPERSEDED',
+    );
+    return {
+      ticketId: access.row.id,
+      clientId: access.row.client_user_id,
+      organizationId: access.row.organization_id,
+      canRate:
+        !access.platform &&
+        !access.owner &&
+        ['ORG_EMPLOYEE', 'ORG_DIRECTOR'].includes(actor.user.role) &&
+        participated &&
+        (access.row.status === 'CLOSED' || transferred) &&
+        access.organization?.status === 'ACTIVE' &&
+        actor.user.status === 'ACTIVE',
+    };
+  }
+  async ratedClosedTickets(clientId: string, tx: PoolConnection) {
+    const [rows] = await tx.execute<import('mysql2/promise').RowDataPacket[]>(
+      "SELECT id FROM tickets WHERE client_user_id=? AND status='CLOSED'",
+      [clientId],
+    );
+    return rows.map((row) => String(row.id));
   }
   async get(actor: AuthContext, id: string, scope: TicketScope) {
     return this.transaction(actor, false, async (current, tx) =>

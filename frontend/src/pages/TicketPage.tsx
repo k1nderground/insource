@@ -1,3 +1,5 @@
+import { useAuth } from '../features/auth/AuthProvider';
+import { ClientRating } from '../components/ClientRating';
 import { TicketChat } from '../components/TicketChat';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -83,6 +85,7 @@ function localDate(value: string | null) {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 export function TicketPage() {
+  const { user } = useAuth();
   const { id } = useParams(),
     [params] = useSearchParams(),
     navigate = useNavigate();
@@ -519,6 +522,9 @@ export function TicketPage() {
             </>
           )}
         </>
+      )}
+      {ticket && id && user?.role !== 'CLIENT' && (
+        <ClientRating key={'rating' + id + suffix} ticketId={id} suffix={suffix} />
       )}
       {ticket && id && <TicketChat key={id + suffix} ticketId={id} suffix={suffix} />}
       <Link

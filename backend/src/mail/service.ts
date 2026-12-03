@@ -1,3 +1,4 @@
+import { allowedSenders, generalSetting } from '../general-settings.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
@@ -123,8 +124,9 @@ export function createMailWorker(db: Database, config: Config, logger: Logger) {
         try {
           const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
           const message = service.decrypt(payload);
+          const sender = (await generalSetting(db.pool, 'system_email')).value;
           await transport.sendMail({
-            from: config.SMTP_FROM,
+            from: sender && allowedSenders(config).includes(sender) ? sender : config.SMTP_FROM,
             to: String(row.recipient_email),
             subject: message.subject,
             text: message.text,

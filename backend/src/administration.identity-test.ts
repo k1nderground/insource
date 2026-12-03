@@ -1,3 +1,7 @@
+import { mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { loadEnvFile } from 'node:process';
 import { afterAll, beforeAll, expect, it } from 'vitest';
@@ -18,7 +22,8 @@ import { createRedis } from './redis.js';
 
 if (!process.env.IDENTITY_TEST_ENV) throw new Error('Dedicated IDENTITY_TEST_ENV required');
 loadEnvFile(process.env.IDENTITY_TEST_ENV);
-const config = parseConfig(process.env);
+const storage = mkdtempSync(join(tmpdir(), 'insource-admin-test-'));
+const config = parseConfig({ ...process.env, STORAGE_ROOT: storage });
 if (
   !config.MYSQL_DATABASE.endsWith('_test') ||
   ![config.MYSQL_HOST, config.SMTP_HOST, new URL(config.REDIS_URL).hostname].every(
@@ -54,13 +59,14 @@ afterAll(async () => {
   await app?.close();
   redis.disconnect();
   await db.close();
+  await rm(storage, { recursive: true, force: true });
 });
 
 function browser() {
   const cookies: Record<string, string> = {};
   const remoteAddress = '127.4.0.' + nextIp++;
   async function send(
-    method: 'GET' | 'POST' | 'PATCH',
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT',
     path: string,
     payload?: object,
     token?: string,
@@ -82,7 +88,7 @@ function browser() {
   return {
     send,
     get: (path: string) => send('GET', path),
-    async write(path: string, payload: object, method: 'POST' | 'PATCH' = 'POST') {
+    async write(path: string, payload: object, method: 'POST' | 'PATCH' | 'PUT' = 'POST') {
       const csrf = await send('GET', '/auth/csrf');
       return send(method, path, payload, csrf.json().csrfToken);
     },
@@ -162,7 +168,14 @@ it.runIf(!!process.env.ADMIN_BROWSER_URL)(
       throw new Error('Browser tests require the isolated Nginx test port');
     const admin = await principal('PLATFORM_ADMIN');
     const staff = await principal('PLATFORM_SUPPORT');
+    const customer = await principal('CLIENT');
+    const display = '<img src=x onerror=alert(1)>';
+    await db.pool.execute('UPDATE users SET first_name=? WHERE public_id=?', [
+      display,
+      customer.id,
+    ]);
     const { chromium, expect: browserExpect } = await import('@playwright/test');
+    const { signIn } = await import('../../scripts/e2e/helpers.mjs');
     const chrome = await chromium.launch({ channel: 'chrome' });
     try {
       for (const [user, width] of [
@@ -172,29 +185,63 @@ it.runIf(!!process.env.ADMIN_BROWSER_URL)(
         const page = await chrome.newPage({ viewport: { width, height: 900 } });
         const errors: string[] = [];
         page.on('pageerror', (err) => errors.push(err.message));
-        await page.goto(new URL('/admin', base).href);
-        await page.getByLabel('Электронная почта').fill(user.email);
-        await page.getByLabel('Пароль').fill(password);
-        await page.getByRole('button', { name: 'Войти', exact: true }).click();
+        await signIn(page, base.origin, user.email, password, '/admin', /\/admin$/);
         const nav = page.getByRole('navigation', { name: 'Разделы административной панели' });
-        await browserExpect(nav).toBeVisible();
+        await browserExpect(
+          page.getByRole('heading', { name: 'Пользователи по ролям' }),
+        ).toBeVisible();
+        const capture = async (section: string) => {
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+          ).toBeLessThanOrEqual(width);
+          await page.screenshot({
+            path: '.test-runtime/stage9-admin-' + section + '-' + width + '.png',
+          });
+        };
+        await capture('overview');
         const finance = nav.getByRole('link', { name: 'Финансы', exact: true });
         if (width === 1440) {
           await finance.click();
           await browserExpect(
             page.getByText('Рабочая платёжная интеграция отключена.', { exact: false }),
           ).toBeVisible();
+          await browserExpect(page.getByText('Загружаем список…')).toHaveCount(0);
+          await browserExpect(page.getByRole('alert')).toHaveCount(0);
+          await capture('finance');
+          await nav.getByRole('link', { name: 'Пользователи', exact: true }).click();
+          await page.getByRole('searchbox').fill(customer.email);
+          await page.getByRole('button', { name: 'Применить фильтры' }).click();
+          const account = page.getByRole('row').filter({ hasText: customer.email });
+          await browserExpect(account.getByText(display, { exact: true })).toBeVisible();
+          await browserExpect(account.locator('img')).toHaveCount(0);
+          await account.getByRole('link', { name: 'Открыть' }).click();
+          await page.getByLabel('Основание просмотра').fill(reason);
+          await page.getByRole('button', { name: 'Открыть карточку' }).click();
+          await page.getByLabel('Операция').selectOption('BLOCK');
+          await page.getByLabel('Основание', { exact: true }).fill(reason);
+          page.once('dialog', (popup) => void popup.accept());
+          await page.getByRole('button', { name: 'Подтвердить действие' }).click();
+          await browserExpect(page.getByText('Действие выполнено')).toBeVisible();
+          await nav.getByRole('link', { name: 'Журнал действий' }).click();
+          await browserExpect(
+            page.getByText('admin.user.block', { exact: true }).first(),
+          ).toBeVisible();
         } else {
           await browserExpect(finance).toHaveCount(0);
           const denied = await page.request.get(new URL('/api/v1/admin/finance', base).href);
           expect(denied.status()).toBe(403);
-          await nav.getByRole('link', { name: 'Организации', exact: true }).click();
-          await browserExpect(page.getByRole('searchbox')).toBeVisible();
         }
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-          width,
-        );
-        await page.screenshot({ path: '.test-runtime/stage9-admin-' + width + '.png' });
+        await nav.getByRole('link', { name: 'Организации', exact: true }).click();
+        await browserExpect(page.getByText('Загружаем список…')).toHaveCount(0);
+        await browserExpect(page.getByRole('alert')).toHaveCount(0);
+        await capture('organizations');
+        await nav.getByRole('link', { name: 'Настройки', exact: true }).click();
+        await browserExpect(
+          page.getByRole('heading', { name: 'Безопасность', exact: true }),
+        ).toBeVisible();
+        if (width === 390)
+          await browserExpect(page.getByRole('button', { name: 'Сохранить' })).toHaveCount(0);
+        await capture('settings');
         expect(errors).toEqual([]);
         await page.close();
       }
@@ -202,6 +249,7 @@ it.runIf(!!process.env.ADMIN_BROWSER_URL)(
       await chrome.close();
     }
   },
+  150000,
 );
 
 it.each(['resume-pause-first', 'restore-first'])(
@@ -289,3 +337,123 @@ it.each(['resume-pause-first', 'restore-first'])(
     expect(notices).toHaveLength(4);
   },
 );
+
+it('applies audited platform policies at runtime and rejects relaxation, stale revisions and Support writes', async () => {
+  const admin = await principal('PLATFORM_ADMIN');
+  const staff = await principal('PLATFORM_SUPPORT');
+  const target = await principal('CLIENT');
+  const key = 'minimum_password_length';
+  const base = '/admin/settings/policies/';
+  const read = async () => (await admin.get('/admin/settings')).json().policies[key];
+  const initial = await read();
+  const update = (value: number, revision: number) => ({ value, revision, reason });
+  expect((await staff.write(base + key, update(20, initial.revision), 'PATCH')).statusCode).toBe(
+    403,
+  );
+  expect((await admin.write(base + 'unexpected', update(20, 1), 'PATCH')).statusCode).toBe(400);
+  expect((await admin.write(base + key, update(9, initial.revision), 'PATCH')).statusCode).toBe(
+    400,
+  );
+  const updated = await admin.write(base + key, update(64, initial.revision), 'PATCH');
+  expect(updated.statusCode, updated.body).toBe(204);
+  try {
+    expect((await admin.write(base + key, update(42, initial.revision), 'PATCH')).statusCode).toBe(
+      409,
+    );
+    const rejected = await target.write('/users/me/password', {
+      currentPassword: password,
+      newPassword: 'new isolated password',
+    });
+    expect(rejected.statusCode, rejected.body).toBe(400);
+    expect(rejected.json().error.code).toBe('PASSWORD_POLICY');
+    const audit = await admin.get('/admin/audit?action=admin.settings.minimum_password_length');
+    const entry = await admin.get('/admin/audit/' + audit.json().items[0].id);
+    expect(entry.json().after).toBe('64');
+  } finally {
+    const current = await read();
+    expect(
+      (await admin.write(base + key, update(initial.value, current.revision), 'PATCH')).statusCode,
+    ).toBe(204);
+  }
+});
+
+it('publishes the current validated logo and contact without permitting arbitrary SMTP senders', async () => {
+  const admin = await principal('PLATFORM_ADMIN');
+  const get = async () => (await admin.get('/admin/settings')).json();
+  const previous = await get();
+  const path = '/admin/settings/logo';
+  const base64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2cAAAAASUVORK5CYII=';
+  const mime = 'image/png';
+  expect(
+    (
+      await admin.write(
+        path,
+        {
+          image: { mime, base64: Buffer.from('fake image').toString('base64') },
+          reason,
+          revision: previous.logoRevision,
+        },
+        'PUT',
+      )
+    ).statusCode,
+  ).toBe(415);
+  expect(
+    (
+      await admin.write(
+        '/admin/settings/general/system_email',
+        {
+          value: 'unverified-sender@example.test',
+          reason,
+          revision: previous.systemEmail.revision,
+        },
+        'PATCH',
+      )
+    ).statusCode,
+  ).toBe(400);
+  const contact = '/admin/settings/general/platform_contact_email';
+  const contactEmail = randomUUID() + '@administration.test';
+  const logo = await admin.write(
+    path,
+    { image: { mime, base64 }, reason, revision: previous.logoRevision },
+    'PUT',
+  );
+  expect(logo.statusCode, logo.body).toBe(204);
+  try {
+    expect(
+      (
+        await admin.write(
+          contact,
+          { value: contactEmail, reason, revision: previous.contact.revision },
+          'PATCH',
+        )
+      ).statusCode,
+    ).toBe(204);
+    const brand = (await browser().get('/admin/branding')).json();
+    expect(brand).toMatchObject({
+      contactEmail,
+      logoUrl: expect.stringMatching(/^\/api\/v1\/admin\/branding\/logo/),
+    });
+    const asset = await browser().get(brand.logoUrl.replace('/api/v1', ''));
+    expect(asset.statusCode).toBe(200);
+    expect(asset.headers['content-type']).toBe(mime);
+    expect(asset.rawPayload.toString('base64')).toBe(base64);
+    expect(brand).not.toHaveProperty('key');
+  } finally {
+    const current = await get();
+    expect(
+      (await admin.write(path, { image: null, reason, revision: current.logoRevision }, 'PUT'))
+        .statusCode,
+    ).toBe(204);
+    expect(
+      (
+        await admin.write(
+          contact,
+          { value: previous.contact.value, reason, revision: current.contact.revision },
+          'PATCH',
+        )
+      ).statusCode,
+    ).toBe(204);
+  }
+  expect((await browser().get('/admin/branding/logo')).statusCode).toBe(404);
+});

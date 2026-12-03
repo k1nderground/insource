@@ -153,6 +153,14 @@ export class TicketRepository {
     );
     if (r.affectedRows !== 1) throw new Error('Ticket write conflict');
   }
+  async supportQueueTickets(ids: string[], tx: PoolConnection) {
+    const [rows] = await tx.execute<TicketRow[]>(
+      `SELECT id,public_id,title,organization_id,chat_access_epoch FROM tickets
+       WHERE id IN (${ids.map(() => '?').join(',')}) AND status<>'CLOSED' AND organization_id IS NOT NULL`,
+      ids,
+    );
+    return rows;
+  }
   async openForOrganization(organizationId: string, tx: PoolConnection) {
     const [rows] = await tx.execute<TicketRow[]>(
       "SELECT * FROM tickets WHERE organization_id=? AND status<>'CLOSED' ORDER BY id FOR UPDATE",

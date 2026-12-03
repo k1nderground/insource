@@ -1,3 +1,4 @@
+import { platformPolicy } from '../../platform-policy.js';
 import { appendAdminAudit } from '../audit/index.js';
 import { AuthRepository } from './repository.js';
 import { appendIdentityAudit } from '../audit/index.js';
@@ -8,7 +9,7 @@ import type { Redis } from 'ioredis';
 import type { Config } from '../../config.js';
 import type { Database } from '../../database/index.js';
 import type { ProfileUpdate, Permission } from '@insource/shared';
-import { hasPermission, LOGIN_FAILURE_LIMIT } from '@insource/shared';
+import { hasPermission } from '@insource/shared';
 import type {
   UsersService,
   UserRecord,
@@ -63,6 +64,16 @@ export class AuthService {
       ? { ...user, status: 'BLOCKED' }
       : user;
   }
+  private async hashPassword(password: string, personalData: string[], tx?: PoolConnection) {
+    const minimum = await platformPolicy(tx ?? this.db.pool, 'minimum_password_length');
+    if (password.length < minimum)
+      throw new AppError(
+        400,
+        'PASSWORD_POLICY',
+        'Password must contain at least ' + minimum + ' characters',
+      );
+    return this.passwords.hash(password, personalData);
+  }
   async initialize() {
     this.dummy = await this.passwords.dummyHash();
   }
@@ -98,7 +109,7 @@ export class AuthService {
           if (valid) accepted = true;
           else {
             const failures = Number(user.failed_login_count) + 1;
-            const lockout = failures >= LOGIN_FAILURE_LIMIT;
+            const lockout = failures >= (await platformPolicy(tx, 'failed_login_limit'));
             await this.users.security(
               user.id,
               {
@@ -248,14 +259,11 @@ export class AuthService {
   }
   async changePassword(context: AuthContext, current: string, next: string) {
     this.authorize(context, 'password.change.own', true, true);
-    const hash = await this.passwords.hash(next, [
-      context.user.email,
-      context.user.first_name || '',
-    ]);
     await this.db.transaction(async (tx) => {
       const user = await this.writable(context, tx, true);
       if (!user.password_hash || !(await this.passwords.verify(user.password_hash, current)))
         throw new AppError(400, 'CURRENT_PASSWORD_INVALID', 'Current password is invalid');
+      const hash = await this.hashPassword(next, [user.email, user.first_name || ''], tx);
       await this.users.password(user.id, hash, tx);
       await this.revoke(user.id, tx);
       await appendIdentityAudit(tx, 'identity.credentials.updated', user);
@@ -372,12 +380,11 @@ export class AuthService {
             user.email_normalized !== link.email.toLowerCase()
           )
             throw invalidLink();
-          const hash = await this.passwords.hash(activation.password, [
-            user.email,
-            activation.firstName,
-            user.last_name || '',
-            user.company_name || '',
-          ]);
+          const hash = await this.hashPassword(
+            activation.password,
+            [user.email, activation.firstName, user.last_name || '', user.company_name || ''],
+            tx,
+          );
           await this.users.password(user.id, hash, tx);
           await this.users.updateProfile(user.id, { firstName: activation.firstName }, tx);
         } else if (
@@ -446,12 +453,11 @@ export class AuthService {
         token.expires_at.getTime() <= Date.now()
       )
         throw invalidLink();
-      const hash = await this.passwords.hash(password, [
-        user.email,
-        user.first_name || '',
-        user.last_name || '',
-        user.company_name || '',
-      ]);
+      const hash = await this.hashPassword(
+        password,
+        [user.email, user.first_name || '', user.last_name || '', user.company_name || ''],
+        tx,
+      );
       await this.users.password(user.id, hash, tx);
       await this.revoke(user.id, tx);
       await appendIdentityAudit(tx, 'identity.credentials.updated', user);
@@ -566,12 +572,11 @@ export class AuthService {
         'Employees set their own password through activation',
       );
     const hash = initialPassword
-      ? await this.passwords.hash(initialPassword, [
-          input.email,
-          input.firstName || '',
-          input.lastName || '',
-          input.companyName || '',
-        ])
+      ? await this.hashPassword(
+          initialPassword,
+          [input.email, input.firstName || '', input.lastName || '', input.companyName || ''],
+          transaction,
+        )
       : undefined;
     return this.users.provision(
       input,

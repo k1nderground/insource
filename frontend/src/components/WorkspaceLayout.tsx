@@ -1,5 +1,5 @@
 import { useBranding } from '../features/BrandingProvider';
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../features/auth/AuthProvider';
@@ -79,6 +79,7 @@ export function WorkspaceLayout({
 }) {
   const { user, loading } = useAuth();
   const brand = useBranding();
+  const [failedLogo, setFailedLogo] = useState<string>();
   const { pathname } = useLocation();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -146,10 +147,21 @@ export function WorkspaceLayout({
           <WorkspaceIcon name="menu" />
         </button>
         <Link className="workspace-brand" to="/">
-          <span className="workspace-mark" aria-hidden="true">
-            in
-          </span>
-          <span className="workspace-brand-name">{brand}</span>
+          {brand.logoUrl && failedLogo !== brand.logoUrl ? (
+            <img
+              className="workspace-logo"
+              width={32}
+              height={32}
+              src={brand.logoUrl}
+              alt=""
+              onError={() => setFailedLogo(brand.logoUrl ?? undefined)}
+            />
+          ) : (
+            <span className="workspace-mark" aria-hidden="true">
+              in
+            </span>
+          )}
+          <span className="workspace-brand-name">{brand.name}</span>
         </Link>
         <div className="workspace-tools">
           <NotificationBell />
@@ -186,7 +198,7 @@ export function WorkspaceLayout({
       >
         <div className="workspace-drawer-inner">
           <div className="workspace-drawer-heading">
-            <strong>{brand}</strong>
+            <strong>{brand.name}</strong>
             <button
               type="button"
               className="workspace-menu-button"
@@ -205,6 +217,11 @@ export function WorkspaceLayout({
           {actions && <div className="workspace-actions">{actions}</div>}
         </div>
         <div className="workspace-content">{children}</div>
+        {brand.contactEmail && (
+          <footer className="workspace-contact">
+            <a href={'mailto:' + brand.contactEmail}>Написать в поддержку</a>
+          </footer>
+        )}
       </main>
     </div>
   );

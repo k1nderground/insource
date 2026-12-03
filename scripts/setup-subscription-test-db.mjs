@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 assert.ok(process.env.MYSQL_DATABASE?.endsWith('_test'));
 assert.ok(['127.0.0.1', 'localhost'].includes(process.env.MYSQL_HOST));
-const db = 'insource_subscriptions_test',
+const db = process.env.SUBSCRIPTION_TEST_DATABASE || 'insource_subscriptions_test',
   user = process.env.MYSQL_USER;
 assert.match(db, /^[a-zA-Z0-9_]{1,64}$/);
 assert.ok(db.endsWith('subscriptions_test'));
