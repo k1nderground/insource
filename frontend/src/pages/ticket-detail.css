@@ -1,0 +1,12 @@
+.ticket-description-panel {
+  align-self: start;
+}
+.ticket-description-image {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+}
+.ticket-transfer-select {
+  max-width: 360px;
+}

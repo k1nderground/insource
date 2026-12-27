@@ -43,6 +43,11 @@ export class ClientsService {
         {
           authorize: async () => true,
           attach: async (user) => {
+            await this.organizations.auth.recordRegistrationAcceptance(
+              user,
+              input.legalAcceptance.version,
+              tx,
+            );
             const state = await this.repo.connect(
               context,
               user,

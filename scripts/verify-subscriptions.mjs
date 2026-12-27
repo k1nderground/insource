@@ -201,6 +201,12 @@ try {
       'POST',
       '/auth/activation',
       {
+        legalAcceptance: {
+          version: '1.0',
+          personalDataConsent: true,
+          termsAccepted: true,
+          privacyAcknowledged: true,
+        },
         token: await token(directorEmail),
         firstName: 'Billing director',
         password: PASSWORD,

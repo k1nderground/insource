@@ -128,6 +128,12 @@ it('activation requires a mail token; provisioning defaults to deny; bootstrap n
     expect(
       (
         await new Browser().mutate('POST', '/auth/activation', {
+          legalAcceptance: {
+            version: '1.0',
+            personalDataConsent: true,
+            termsAccepted: true,
+            privacyAcknowledged: true,
+          },
           token,
           password: PASSWORD,
           firstName: 'Admin',
@@ -150,6 +156,12 @@ it('activation requires a mail token; provisioning defaults to deny; bootstrap n
   expect(
     (
       await browser.mutate('POST', '/auth/activation', {
+        legalAcceptance: {
+          version: '1.0',
+          personalDataConsent: true,
+          termsAccepted: true,
+          privacyAcknowledged: true,
+        },
         token: newToken(),
         password: PASSWORD,
         firstName: 'Attacker',
@@ -535,6 +547,12 @@ it('employee initial activation sets own password, confirms email and is single-
   expect(
     (
       await browser.mutate('POST', '/auth/activation', {
+        legalAcceptance: {
+          version: '1.0',
+          personalDataConsent: true,
+          termsAccepted: true,
+          privacyAcknowledged: true,
+        },
         token,
         password: PASSWORD,
         firstName: 'Employee',
@@ -544,6 +562,12 @@ it('employee initial activation sets own password, confirms email and is single-
   expect(
     (
       await browser.mutate('POST', '/auth/activation', {
+        legalAcceptance: {
+          version: '1.0',
+          personalDataConsent: true,
+          termsAccepted: true,
+          privacyAcknowledged: true,
+        },
         token,
         password: PASSWORD,
         firstName: 'Other',

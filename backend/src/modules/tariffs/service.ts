@@ -49,10 +49,10 @@ export class TariffsService {
     if (!r[0]) throw new AppError(404, 'TARIFF_NOT_FOUND', 'Tariff not found');
     return r[0];
   }
-  view(r: RowDataPacket): TariffView {
+  view(r: RowDataPacket, includeCode = false): TariffView {
     return {
       id: r.tariff_public_id,
-      code: r.code,
+      ...(includeCode ? { code: r.code } : {}),
       status: r.status,
       revision: Number(r.revision),
       versionId: r.public_id,
@@ -102,13 +102,13 @@ export class TariffsService {
   }
   async list(actor?: AuthContext, page = 1, pageSize = 20) {
     return this.db.transaction(async (tx) => {
-      if (actor) await this.admin(actor, tx);
+      const current = actor ? await this.admin(actor, tx) : undefined;
       await this.applyDue(tx, new Date());
       const [r] = await tx.query<RowDataPacket[]>(
         `SELECT v.*,t.status,t.code,t.public_id tariff_public_id,t.revision FROM tariffs t JOIN tariff_versions v ON v.id=t.current_version_id ${actor ? '' : "WHERE t.status='PUBLISHED'"} ORDER BY t.id DESC LIMIT ? OFFSET ?`,
         [pageSize, (page - 1) * pageSize],
       );
-      return r.map((r) => this.view(r));
+      return r.map((r) => this.view(r, current?.user.role === 'PLATFORM_ADMIN'));
     });
   }
   async detail(id: string) {
@@ -120,14 +120,14 @@ export class TariffsService {
       return this.view(row);
     });
   }
-  async create(actor: AuthContext, input: { code: string; terms: TariffTerms; reason: string }) {
+  async create(actor: AuthContext, input: { terms: TariffTerms; reason: string }) {
     return this.db.transaction(async (tx) => {
       await this.admin(actor, tx, true);
       await this.lock(tx);
       const id = randomUUID();
       const [r] = await tx.execute<ResultSetHeader>(
         'INSERT INTO tariffs(public_id,code,created_by) VALUES(?,?,?)',
-        [id, input.code, actor.user.id],
+        [id, 'tariff-' + id, actor.user.id],
       );
       const version = await this.insertVersion(
         tx,
@@ -148,7 +148,7 @@ export class TariffsService {
         null,
         input.terms,
       );
-      return this.view(await this.current(id, tx));
+      return this.view(await this.current(id, tx), true);
     });
   }
   async revise(
@@ -246,15 +246,39 @@ export class TariffsService {
   }
   async versions(actor: AuthContext, id: string, page: number, pageSize: number) {
     return this.db.transaction(async (tx) => {
-      await this.admin(actor, tx);
+      const current = await this.admin(actor, tx);
+      const includeCode = current.user.role === 'PLATFORM_ADMIN';
       const t = await this.current(id, tx);
       const [r] = await tx.query<RowDataPacket[]>(
         'SELECT v.*,t.status,t.code,t.public_id tariff_public_id,t.revision FROM tariff_versions v JOIN tariffs t ON t.id=v.tariff_id WHERE v.tariff_id=? ORDER BY v.version_number DESC LIMIT ? OFFSET ?',
         [t.tariff_id, pageSize, (page - 1) * pageSize],
       );
+      const history = (await billingAuditHistory(
+        tx,
+        'TARIFF',
+        String(t.tariff_id),
+        page,
+        pageSize,
+      )) as RowDataPacket[];
+      // Older audit snapshots can contain the tariff code; keep them private too.
+      const snapshot = (value: unknown) => {
+        const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const copy = { ...parsed };
+          delete copy.code;
+          return typeof value === 'string' ? JSON.stringify(copy) : copy;
+        }
+        return value;
+      };
       return {
-        versions: r.map((r) => this.view(r)),
-        history: await billingAuditHistory(tx, 'TARIFF', String(t.tariff_id), page, pageSize),
+        versions: r.map((r) => this.view(r, includeCode)),
+        history: includeCode
+          ? history
+          : history.map((entry) => ({
+              ...entry,
+              old_values: snapshot(entry.old_values),
+              new_values: snapshot(entry.new_values),
+            })),
       };
     });
   }

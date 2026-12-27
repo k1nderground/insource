@@ -1,3 +1,4 @@
+import { FieldInput, ValidatedForm } from '../components/FormValidation';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -28,16 +29,19 @@ export function LoginPage() {
     }
   }
   return (
-    <IdentityLayout title="Войти в InSource">
+    <IdentityLayout
+      title="Войти в InSource"
+      navigation={<Link to="/register-client">Регистрация клиента</Link>}
+    >
       <p>Укажите электронную почту и пароль вашей учётной записи.</p>
-      <form onSubmit={submit}>
+      <ValidatedForm onSubmit={submit}>
         <label>
           Электронная почта
-          <input name="email" type="email" autoComplete="username" maxLength={254} required />
+          <FieldInput name="email" type="email" autoComplete="username" maxLength={254} required />
         </label>
         <label>
           Пароль
-          <input
+          <FieldInput
             name="password"
             type="password"
             autoComplete="current-password"
@@ -47,11 +51,9 @@ export function LoginPage() {
         </label>
         {error && <p role="alert">{error}</p>}
         <button disabled={busy}>{busy ? 'Входим…' : 'Войти'}</button>
-      </form>
+      </ValidatedForm>
       <div className="links">
-        <Link to="/register-client">Регистрация клиента по коду</Link>
         <Link to="/forgot-password">Забыли пароль?</Link>
-        <Link to="/resend-verification">Повторить письмо активации</Link>
       </div>
     </IdentityLayout>
   );

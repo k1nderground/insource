@@ -117,14 +117,14 @@ test('phone drawer closes by Escape and navigation and ticket rows fit the scree
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test('login retains its original layout while other public routes use the workspace', async ({
+test('all public routes share the workspace and preserve authentication forms', async ({
   page,
 }) => {
   await fixture(page, false);
   await page.goto(origin + '/login');
-  await expect(page.locator('main.identity')).toBeVisible();
+  await expect(page.locator('main.workspace-main')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Войти в InSource' })).toBeVisible();
-  await expect(page.locator('.workspace')).toHaveCount(0);
+  await expect(page.locator('.workspace')).toHaveCount(1);
   for (const [path, title] of [
     ['/', 'Главная'],
     ['/tariffs', 'Тарифы'],

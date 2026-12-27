@@ -62,7 +62,6 @@ async function user(role: Role) {
 }
 async function plan(period: 'MONTH' | 'YEAR' | 'TRIAL' = 'MONTH', limit = 2) {
   const t = await tariffs.create(administrator, {
-    code: 'test-' + randomUUID(),
     reason,
     terms: {
       name: 'Synthetic ' + period + ' ' + randomUUID(),
@@ -170,7 +169,6 @@ afterAll(async () => {
 });
 it('catalog includes published tariffs and hides drafts', async () => {
   const draft = await tariffs.create(administrator, {
-    code: 'draft-' + randomUUID(),
     terms: monthly.terms,
     reason,
   });
@@ -178,10 +176,33 @@ it('catalog includes published tariffs and hides drafts', async () => {
   expect(catalog.some((t) => t.id === monthly.id)).toBe(true);
   expect(catalog.some((t) => t.id === draft.id)).toBe(false);
 });
+it('automatically generates tariff codes and exposes them only to administrator', async () => {
+  const a = await tariffs.create(administrator, { terms: monthly.terms, reason });
+  const b = await tariffs.create(administrator, { terms: monthly.terms, reason });
+  expect(a.code).toMatch(/^tariff-[a-f0-9-]{36}$/);
+  expect(b.code).not.toBe(a.code);
+  const published = await tariffs.state(administrator, a.id, {
+    revision: a.revision,
+    status: 'PUBLISHED',
+    reason,
+  });
+  expect(await tariffs.detail(a.id)).not.toHaveProperty('code');
+  expect((await tariffs.list()).find((t) => t.id === a.id)).not.toHaveProperty('code');
+  expect((await tariffs.list(support)).find((t) => t.id === a.id)).not.toHaveProperty('code');
+  expect((await tariffs.list(administrator)).find((t) => t.id === a.id)?.code).toBe(a.code);
+  const versions = await tariffs.versions(support, a.id, 1, 20);
+  expect(versions.versions[0]).not.toHaveProperty('code');
+  const revised = await tariffs.revise(administrator, a.id, {
+    revision: published.revision,
+    terms: monthly.terms,
+    reason,
+  });
+  expect((await tariffs.list(administrator)).find((t) => t.id === revised.id)?.code).toBe(a.code);
+});
 it('only administrator creates tariff conditions', async () => {
-  await expect(
-    tariffs.create(support, { code: 'bad-' + randomUUID(), terms: monthly.terms, reason }),
-  ).rejects.toMatchObject({ status: 403 });
+  await expect(tariffs.create(support, { terms: monthly.terms, reason })).rejects.toMatchObject({
+    status: 403,
+  });
 });
 it('new revision never rewrites a purchased version', async () => {
   const t = await plan(),

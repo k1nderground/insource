@@ -237,6 +237,17 @@ export class AuthService {
   async profile(context: AuthContext) {
     return this.users.profile(context.user);
   }
+  avatar(context: AuthContext) {
+    return this.users.avatar(context.user.id);
+  }
+  async setAvatar(context: AuthContext, data: Buffer | null) {
+    this.authorize(context, 'profile.update.own', true);
+    await this.db.transaction(async (tx) => {
+      const user = await this.writable(context, tx);
+      await this.users.setAvatar(user.id, data, tx);
+      await appendIdentityAudit(tx, 'identity.profile.updated', user);
+    });
+  }
   async updateProfile(context: AuthContext, patch: ProfileUpdate) {
     this.authorize(context, 'profile.update.own', true);
     return this.db.transaction(async (tx) => {
@@ -269,6 +280,11 @@ export class AuthService {
       await appendIdentityAudit(tx, 'identity.credentials.updated', user);
       await this.invalidateLinks(user.id, tx);
     });
+  }
+  /** Internal communication modules bind delivery to the owner's current login, never to a browser-provided session ID. */
+  async activeSessionId(userId: string, tx: PoolConnection): Promise<string | null> {
+    const [rows] = await this.repository.execute<RowDataPacket[]>('activeSessions', [userId], tx);
+    return rows[0] ? String(rows[0].id) : null;
   }
   async sessions(context: AuthContext) {
     this.authorize(context, 'sessions.read.own');
@@ -350,7 +366,10 @@ export class AuthService {
         throw new AppError(429, 'MAIL_COOLDOWN', 'Try again in five minutes');
     });
   }
-  async consumeVerification(raw: string, activation?: { password: string; firstName: string }) {
+  async consumeVerification(
+    raw: string,
+    activation?: { password: string; firstName: string; legalVersion?: string },
+  ) {
     const [initial] = await this.repository.execute<LinkRecord[]>('verificationOwner', [
       tokenHash(raw),
     ]);
@@ -387,6 +406,8 @@ export class AuthService {
           );
           await this.users.password(user.id, hash, tx);
           await this.users.updateProfile(user.id, { firstName: activation.firstName }, tx);
+          if (activation.legalVersion)
+            await this.recordRegistrationAcceptance(user.id, activation.legalVersion, tx);
         } else if (
           activation ||
           (link.purpose === 'VERIFY_EMAIL' &&
@@ -559,6 +580,11 @@ export class AuthService {
       this.verification(user, tx, 'ACTIVATE_ACCOUNT').then(() => {}),
     );
   }
+  /** Called in the same transaction that creates the registration account. */
+  async recordRegistrationAcceptance(userId: string, version: string, tx: PoolConnection) {
+    await this.repository.execute('recordRegistrationAcceptance', [version, userId], tx);
+  }
+
   async provision(
     input: BusinessAccountInput,
     initialPassword?: string,

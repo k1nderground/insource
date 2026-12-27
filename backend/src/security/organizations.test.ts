@@ -6,6 +6,12 @@ import {
   hasPermission,
   organizationSettingsSchema,
 } from '@insource/shared';
+const legalAcceptance = {
+  version: '1.0',
+  personalDataConsent: true,
+  termsAccepted: true,
+  privacyAcknowledged: true,
+};
 it('rejects protected registration attributes and incomplete client identity', () => {
   const input = {
     code: 'x'.repeat(43),
@@ -14,6 +20,7 @@ it('rejects protected registration attributes and incomplete client identity', (
     firstName: 'A',
     lastName: 'B',
     companyName: 'C',
+    legalAcceptance,
   };
   expect(clientRegistrationSchema.safeParse(input).success).toBe(true);
   expect(clientRegistrationSchema.safeParse({ ...input, role: 'PLATFORM_ADMIN' }).success).toBe(
@@ -51,6 +58,7 @@ it('separates tenant management from client connections and platform permissions
     employeeClaimSchema.safeParse({
       token: 'x'.repeat(43),
       email: 'staff@example.test',
+      legalAcceptance,
       organizationId: '1',
     }).success,
   ).toBe(false);

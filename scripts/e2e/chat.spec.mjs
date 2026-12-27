@@ -31,6 +31,10 @@ test('real browser: ticket chat, safe text, uploads, realtime, offline recovery 
     }),
   );
   try {
+    // Loopback is a secure context; simulate the missing randomUUID of ordinary LAN HTTP.
+    await client.addInitScript(() =>
+      Object.defineProperty(crypto, 'randomUUID', { value: undefined }),
+    );
     await login(page, fixture.clientEmail);
     await page.goto(fixture.base + '/tickets/new');
     await page.getByLabel('Название', { exact: true }).fill('Проверка переписки в браузере');
@@ -40,8 +44,17 @@ test('real browser: ticket chat, safe text, uploads, realtime, offline recovery 
     await page
       .getByRole('combobox', { name: 'Организация', exact: true })
       .selectOption(fixture.organizationId);
+    await page.getByLabel('Изображение к описанию', { exact: true }).setInputFiles({
+      name: 'ticket-description.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRuoAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    });
     await page.getByRole('button', { name: 'Создать тикет', exact: true }).click();
     await expect(page).toHaveURL(/\/tickets\/[0-9a-f-]+$/);
+    await expect(page.getByRole('img', { name: 'Изображение к описанию тикета' })).toBeVisible();
     const ticketUrl = page.url();
     const chat = page.getByRole('region', { name: 'Переписка тикета' });
     await expect(chat.getByRole('textbox', { name: 'Сообщение', exact: true })).toBeVisible();
@@ -52,15 +65,15 @@ test('real browser: ticket chat, safe text, uploads, realtime, offline recovery 
       mimeType: 'text/plain',
       buffer: Buffer.from('browser attachment bytes'),
     });
-    await chat.getByRole('button', { name: 'Убрать', exact: true }).click();
-    await expect(chat.getByRole('button', { name: 'Убрать', exact: true })).toHaveCount(0);
+    await chat.getByRole('button', { name: /^Убрать / }).click();
+    await expect(chat.getByRole('button', { name: /^Убрать / })).toHaveCount(0);
     await expect(chat.getByLabel('Вложения', { exact: true })).toHaveValue('');
     await chat.getByLabel('Вложения', { exact: true }).setInputFiles({
       name: 'browser-private.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from('browser attachment bytes'),
     });
-    await expect(chat.getByRole('button', { name: 'Убрать', exact: true })).toBeVisible();
+    await expect(chat.getByRole('button', { name: /^Убрать / })).toBeVisible();
     await submitChat(page, chat, xss);
     expect(await page.evaluate(() => window.__chatXss)).toBeUndefined();
     await expect(chat.locator('img')).toHaveCount(0);
@@ -77,7 +90,7 @@ test('real browser: ticket chat, safe text, uploads, realtime, offline recovery 
     );
     const staffChat = employee.getByRole('region', { name: 'Переписка тикета' });
     await expect(staffChat.getByRole('textbox', { name: 'Сообщение', exact: true })).toBeVisible();
-    await expect(chat.getByText('Обновления подключены', { exact: true })).toBeVisible();
+    await expect(chat.locator('.chat-connection')).toHaveCount(0);
     received = false;
     await staffChat
       .getByRole('textbox', { name: 'Сообщение', exact: true })

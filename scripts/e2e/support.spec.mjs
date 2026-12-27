@@ -29,9 +29,10 @@ test('client requests support and Support Staff opens the ticket and replies thr
     await client.getByRole('button', { name: 'Создать тикет', exact: true }).click();
     await expect(client).toHaveURL(/\/tickets\/[0-9a-f-]+$/);
     const clientChat = client.getByRole('region', { name: 'Переписка тикета' });
+    await clientChat.getByRole('button', { name: 'Действия с перепиской', exact: true }).click();
     await submitMutation(
       client,
-      clientChat.getByRole('button', { name: 'Пригласить техническую поддержку' }),
+      client.getByRole('menuitem', { name: 'Пригласить техническую поддержку' }),
       (url) => url.includes('/support/request'),
     );
     await signIn(
@@ -48,9 +49,10 @@ test('client requests support and Support Staff opens the ticket and replies thr
     expect(await staff.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await request.getByRole('link', { name: 'Открыть' }).click();
     const staffChat = staff.getByRole('region', { name: 'Переписка тикета' });
+    await staffChat.getByRole('button', { name: 'Действия с перепиской', exact: true }).click();
     await submitMutation(
       staff,
-      staffChat.getByRole('button', { name: 'Присоединиться как поддержка' }),
+      staff.getByRole('menuitem', { name: 'Присоединиться как поддержка' }),
       (url) => url.includes('/support/join'),
     );
     const reply = 'Ответ команды поддержки';

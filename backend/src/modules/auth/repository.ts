@@ -2,6 +2,8 @@ import type { ExecuteValues } from 'mysql2';
 import type { PoolConnection, RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import type { Database } from '../../database/index.js';
 const statements = {
+  recordRegistrationAcceptance:
+    'UPDATE users SET registration_legal_version=COALESCE(registration_legal_version,?), registration_legal_accepted_at=COALESCE(registration_legal_accepted_at,UTC_TIMESTAMP(3)) WHERE id=? AND registration_legal_accepted_at IS NULL',
   endSessionsForSecurity:
     "UPDATE user_sessions SET terminated_at = UTC_TIMESTAMP(3), termination_reason = 'SYSTEM' WHERE user_id = ? AND terminated_at IS NULL",
   recordLoginAttempt:

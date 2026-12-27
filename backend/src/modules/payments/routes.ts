@@ -1,7 +1,13 @@
+import { LocalSimulationProvider } from './simulation.js';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { billingReason, emailSchema } from '@insource/shared';
+import {
+  billingReason,
+  emailSchema,
+  organizationInnSchema,
+  registrationAcceptanceSchema,
+} from '@insource/shared';
 import type { Config } from '../../config.js';
 import type { OrganizationRuntime } from '../../organization-runtime.js';
 import { AppError } from '../../errors.js';
@@ -24,7 +30,40 @@ export async function registerPaymentRoutes(
       const { db, auth } = r.organizations;
       const http = identityHttp(auth);
       const mail = new MailService(config);
-      a.get('/availability', async () => ({ mode: 'demo' }));
+      a.get('/availability', async () => ({
+        mode: payments.provider.code === 'local-simulation' ? 'simulation' : 'demo',
+      }));
+      const simulation =
+        payments.provider instanceof LocalSimulationProvider ? payments.provider : undefined;
+      if (simulation) {
+        const input = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
+          id = z.object({ id: z.uuid() });
+        a.post('/simulation/:id/preview', async (req) =>
+          simulation.preview(parse(id, req.params).id, parse(input, req.body).token),
+        );
+        a.post('/simulation/:id/pay', async (req) => {
+          const origin = req.headers.origin;
+          if (
+            typeof origin !== 'string' ||
+            ![simulation.url.origin, new URL(config.AUTH_APP_URL).origin].includes(origin) ||
+            req.headers['sec-fetch-site'] === 'cross-site'
+          )
+            throw new AppError(403, 'FORBIDDEN', 'Invalid simulation origin');
+          const order = await simulation.confirm(
+            parse(id, req.params).id,
+            parse(input, req.body).token,
+          );
+          try {
+            await payments.reconcile(order);
+          } catch {
+            req.log.warn(
+              { component: 'payment-simulation' },
+              'Payment application deferred to reconciliation',
+            );
+          }
+          return { status: 'SUCCEEDED', simulated: true };
+        });
+      }
       a.addHook('onSend', async (_req, reply) => {
         reply.header('Cache-Control', 'no-store');
       });
@@ -40,6 +79,8 @@ export async function registerPaymentRoutes(
                 tariffId: z.uuid(),
                 email: emailSchema,
                 name: z.string().trim().min(1).max(190),
+                inn: organizationInnSchema,
+                legalAcceptance: registrationAcceptanceSchema,
                 phone: z
                   .string()
                   .trim()
@@ -63,6 +104,8 @@ export async function registerPaymentRoutes(
                 purpose: 'PROVISION',
                 email: input.email,
                 name: input.name,
+                inn: input.inn,
+                legalVersion: input.legalAcceptance.version,
                 phone: input.phone ?? null,
               },
               input.operationId,
@@ -202,10 +245,11 @@ export async function registerPaymentRoutes(
         });
         return reply.code(204).send();
       });
-      a.post('/webhook/tbank', { bodyLimit: 8192 }, async (req, reply) => {
-        await payments.receiveWebhook(req.body);
-        return reply.type('text/plain').send('OK');
-      });
+      if (!simulation)
+        a.post('/webhook/tbank', { bodyLimit: 8192 }, async (req, reply) => {
+          await payments.receiveWebhook(req.body);
+          return reply.type('text/plain').send('OK');
+        });
     },
     { prefix: '/api/v1/payments' },
   );

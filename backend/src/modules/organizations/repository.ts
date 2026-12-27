@@ -90,10 +90,10 @@ export class OrganizationRepository {
     );
   }
 
-  async create(id: string, name: string, director: string, tx: PoolConnection) {
+  async create(id: string, name: string, director: string, tx: PoolConnection, inn?: string) {
     const [r] = await tx.execute<ResultSetHeader>(
-      "INSERT INTO organizations(public_id,name,director_user_id,status) VALUES (?,?,?,'PENDING_CONFIRMATION')",
-      [id, name, director],
+      "INSERT INTO organizations(public_id,name,director_user_id,inn,status) VALUES (?,?,?,?,'PENDING_CONFIRMATION')",
+      [id, name, director, inn ?? null],
     );
     const org = String(r.insertId);
     await tx.execute('INSERT INTO organization_settings(organization_id) VALUES (?)', [org]);

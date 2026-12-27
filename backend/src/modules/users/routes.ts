@@ -1,3 +1,5 @@
+import { avatarMaxBase64, validAvatar } from './avatar.js';
+import { AppError } from '../../errors.js';
 import type { FastifyInstance } from 'fastify';
 import { profileUpdateSchema, changePasswordSchema, emailChangeSchema } from '@insource/shared';
 import { z } from 'zod';
@@ -9,6 +11,27 @@ export async function registerUserRoutes(app: FastifyInstance, identity: AuthSer
     reply.header('Cache-Control', 'no-store');
   });
   app.get('/me', async (req) => ({ user: await identity.profile(await http.authenticated(req)) }));
+  app.get('/me/avatar', async (req) => {
+    const avatar = await identity.avatar(await http.authenticated(req));
+    return { base64: avatar?.toString('base64') ?? null };
+  });
+  app.put('/me/avatar', { bodyLimit: avatarMaxBase64 + 64 }, async (req, reply) => {
+    http.csrf(req);
+    const actor = await http.authenticated(req);
+    const { base64 } = parse(
+      z.object({ base64: z.base64().max(avatarMaxBase64) }).strict(),
+      req.body,
+    );
+    const jpeg = Buffer.from(base64, 'base64');
+    if (!validAvatar(jpeg)) throw new AppError(400, 'INVALID_INPUT', 'Invalid avatar JPEG');
+    await identity.setAvatar(actor, jpeg);
+    return reply.code(204).send();
+  });
+  app.delete('/me/avatar', async (req, reply) => {
+    http.csrf(req);
+    await identity.setAvatar(await http.authenticated(req), null);
+    return reply.code(204).send();
+  });
   app.patch('/me', async (req) => {
     http.csrf(req);
     const body = parse(profileUpdateSchema, req.body);

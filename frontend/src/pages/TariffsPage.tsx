@@ -1,5 +1,4 @@
-import { Link } from 'react-router-dom';
-import { usePaymentDemo } from './CheckoutPage';
+import { TariffAction } from '../components/TariffAction';
 import { supportLevelLabels } from '@insource/shared';
 import { useEffect, useState } from 'react';
 import type { TariffView } from '@insource/shared';
@@ -38,7 +37,6 @@ export function TariffCard({ tariff }: { tariff: TariffView }) {
   );
 }
 export function TariffsPage() {
-  const demo = usePaymentDemo();
   const [rows, setRows] = useState<TariffView[]>(),
     [error, setError] = useState(''),
     [page, setPage] = useState(1);
@@ -67,11 +65,7 @@ export function TariffsPage() {
           {rows?.map((t) => (
             <li key={t.id}>
               <TariffCard tariff={t} />
-              {demo && t.terms.billingPeriod !== 'TRIAL' && t.terms.price !== '0.00' && (
-                <Link className="workspace-button" to={`/checkout?tariff=${t.id}`}>
-                  Подключить тариф «{t.terms.name}»
-                </Link>
-              )}
+              <TariffAction tariff={t} />
             </li>
           ))}
         </ul>

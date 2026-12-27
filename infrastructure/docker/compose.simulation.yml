@@ -1,0 +1,7 @@
+# Optional local demonstration: expose only the web entry point to this private LAN address.
+# Keep database/Redis ports private. Use together with docker-compose.production.yml.
+services:
+  frontend:
+    ports: !override
+      - '127.0.0.1:${NGINX_PUBLISHED_PORT:-8080}:80'
+      - '${PAYMENT_SIMULATION_BIND_IP:?Set your private LAN IPv4}:${NGINX_PUBLISHED_PORT:-8080}:80'

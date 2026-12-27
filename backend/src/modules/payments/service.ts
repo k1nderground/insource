@@ -15,7 +15,14 @@ export interface PurchaseTerms {
 }
 
 export type Buyer =
-  | { purpose: 'PROVISION'; email: string; name: string; phone: string | null }
+  | {
+      purpose: 'PROVISION';
+      email: string;
+      name: string;
+      phone: string | null;
+      inn?: string;
+      legalVersion?: string;
+    }
   | {
       purpose: 'RENEWAL' | 'CHANGE';
       organizationId: string;
@@ -31,6 +38,7 @@ type Checkout = RowDataPacket & {
   buyer_user_id: string | null;
   director_email: string | null;
   organization_name: string | null;
+  organization_inn: string | null;
   contact_phone: string | null;
   email_verified_at: Date | null;
   tariff_version_id: string;
@@ -53,6 +61,7 @@ export interface PaidOrder {
   organizationId: string | null;
   directorEmail: string | null;
   organizationName: string | null;
+  organizationInn?: string;
   changeReference: string | null;
   contactPhone: string | null;
   tariffVersionId: string;
@@ -67,7 +76,7 @@ const conflict = () =>
 export class PaymentsService {
   constructor(
     private readonly db: Database,
-    private readonly provider: PaymentProvider,
+    readonly provider: PaymentProvider,
     private readonly apply: (
       order: PaidOrder,
     ) => Promise<{ organizationId: string; subscriptionId?: string }>,
@@ -113,8 +122,8 @@ export class PaymentsService {
     );
     const requestHash = digest(JSON.stringify(request));
     await tx.execute(
-      `INSERT INTO payment_orders (id,idempotency_key_hash,request_hash,purpose,organization_id,buyer_user_id,director_email,organization_name,contact_phone,tariff_version_id,employee_seats,amount,billing_period,terms_snapshot,expires_at,change_reference)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id`,
+      `INSERT INTO payment_orders (id,idempotency_key_hash,request_hash,purpose,organization_id,buyer_user_id,director_email,organization_name,contact_phone,tariff_version_id,employee_seats,amount,billing_period,terms_snapshot,expires_at,change_reference,organization_inn,legal_version,legal_accepted_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,IF(? IS NULL,NULL,UTC_TIMESTAMP(3))) ON DUPLICATE KEY UPDATE id=id`,
       [
         randomUUID(),
         keyHash,
@@ -132,6 +141,9 @@ export class PaymentsService {
         JSON.stringify(terms.snapshot),
         expiresAt,
         buyer.purpose === 'CHANGE' ? (buyer.changeReference ?? null) : null,
+        buyer.purpose === 'PROVISION' ? (buyer.inn ?? null) : null,
+        buyer.purpose === 'PROVISION' ? (buyer.legalVersion ?? null) : null,
+        buyer.purpose === 'PROVISION' ? (buyer.legalVersion ?? null) : null,
       ],
     );
     const [rows] = await tx.execute<RowDataPacket[]>(
@@ -204,7 +216,7 @@ export class PaymentsService {
   async history(organizationId: string, offset: number) {
     const [rows] = await this.db.pool.query<RowDataPacket[]>(
       `SELECT p.order_id AS id,o.purpose,p.amount,p.currency,p.status,
-       p.application_status AS applicationStatus,p.created_at AS createdAt
+       p.application_status AS applicationStatus,p.provider_code AS provider,p.created_at AS createdAt
        FROM payments p JOIN payment_orders o ON o.id=p.order_id
        WHERE p.organization_id=? ORDER BY p.id DESC LIMIT 20 OFFSET ?`,
       [organizationId, offset],
@@ -515,6 +527,7 @@ export class PaymentsService {
       organizationId: order.order_organization_id,
       directorEmail: order.director_email,
       organizationName: order.organization_name,
+      ...(order.organization_inn ? { organizationInn: order.organization_inn } : {}),
       changeReference: order.change_reference,
       contactPhone: order.contact_phone,
       tariffVersionId: String(order.tariff_version_id),

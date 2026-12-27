@@ -52,6 +52,26 @@ export class EmployeesService {
       recommendedIds: [],
     }));
   }
+  async statisticsAudience(context: TenantContext, tx: PoolConnection) {
+    const rows = await this.repo.list(context, tx);
+    const users = await this.organizations.auth.users.summaries(
+      rows.flatMap((row) => (row.user_id ? [String(row.user_id)] : [])),
+      tx,
+    );
+    return rows.flatMap((row) => {
+      const user = row.user_id && users.get(String(row.user_id));
+      return user
+        ? [
+            {
+              id: String(row.id),
+              userId: String(row.user_id),
+              name: [user.firstName, user.lastName].filter(Boolean).join(' ') || 'Сотрудник',
+              active: row.employee_status === 'ACTIVE' && user.status === 'ACTIVE',
+            },
+          ]
+        : [];
+    });
+  }
 
   async create(actor: AuthContext, org: string) {
     return this.organizations.db.transaction(async (tx) => {
@@ -102,7 +122,7 @@ export class EmployeesService {
       await appendOrganizationAudit(tx, 'organization.employee.state.updated', actor.user, context);
     });
   }
-  async claim(token: string, email: string) {
+  async claim(token: string, email: string, legalVersion?: string) {
     return this.organizations.db.transaction(async (tx) => {
       const initial = await this.repo.byToken(tokenHash(token), tx);
       if (!initial) throw new AppError(400, 'INVALID_LINK', 'Link unavailable');
@@ -142,7 +162,11 @@ export class EmployeesService {
         tx,
         {
           authorize: async () => true,
-          attach: async (user) => this.repo.claim(context, String(seat.id), user, email, tx),
+          attach: async (user) => {
+            if (legalVersion)
+              await this.organizations.auth.recordRegistrationAcceptance(user, legalVersion, tx);
+            return this.repo.claim(context, String(seat.id), user, email, tx);
+          },
         },
       );
     });

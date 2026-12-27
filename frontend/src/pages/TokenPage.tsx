@@ -1,3 +1,8 @@
+import { FieldInput, ValidatedForm } from '../components/FormValidation';
+import {
+  RegistrationAcceptance,
+  readRegistrationAcceptance,
+} from '../components/RegistrationAcceptance';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -27,6 +32,7 @@ export function TokenPage({ mode }: { mode: 'reset' | 'verify' | 'activate' }) {
                 token,
                 password: String(form.get('password')),
                 firstName: String(form.get('firstName')),
+                legalAcceptance: readRegistrationAcceptance(form),
               }
             : { token, password: String(form.get('password')) };
       await api(
@@ -47,6 +53,7 @@ export function TokenPage({ mode }: { mode: 'reset' | 'verify' | 'activate' }) {
   }
   return (
     <WorkspaceLayout
+      sidebar={false}
       variant="form"
       title={
         mode === 'verify'
@@ -63,18 +70,18 @@ export function TokenPage({ mode }: { mode: 'reset' | 'verify' | 'activate' }) {
       ) : !token ? (
         <p role="alert">В ссылке нет токена. Запросите новое письмо.</p>
       ) : (
-        <form onSubmit={submit}>
+        <ValidatedForm onSubmit={submit}>
           {mode === 'activate' && (
             <label>
               Имя
-              <input name="firstName" autoComplete="given-name" required maxLength={100} />
+              <FieldInput name="firstName" autoComplete="given-name" required maxLength={100} />
             </label>
           )}
           {mode !== 'verify' && (
             <>
               <label>
                 Новый пароль
-                <input
+                <FieldInput
                   name="password"
                   type="password"
                   autoComplete="new-password"
@@ -87,10 +94,11 @@ export function TokenPage({ mode }: { mode: 'reset' | 'verify' | 'activate' }) {
             </>
           )}
           {error && <p role="alert">{error}</p>}
+          {mode === 'activate' && <RegistrationAcceptance />}
           <button disabled={busy}>
             {busy ? 'Проверяем…' : mode === 'verify' ? 'Подтвердить почту' : 'Сохранить пароль'}
           </button>
-        </form>
+        </ValidatedForm>
       )}
     </WorkspaceLayout>
   );

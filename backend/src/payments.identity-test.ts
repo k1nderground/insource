@@ -1,3 +1,4 @@
+import { LocalSimulationProvider, localSimulationUrl } from './modules/payments/simulation.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { buildApp } from './app.js';
@@ -383,7 +384,20 @@ it('uses the real checkout routes, encrypted mail outbox and CSRF before any ban
       tariff.insertId,
     ]);
     const email = randomUUID() + '@example.test';
-    const payload = { operationId: randomUUID(), name: 'Checkout API', email, seats: 2, tariffId };
+    const payload = {
+      operationId: randomUUID(),
+      name: 'Checkout API',
+      email,
+      seats: 2,
+      tariffId,
+      inn: '0102030406',
+      legalAcceptance: {
+        version: '1.0',
+        personalDataConsent: true,
+        termsAccepted: true,
+        privacyAcknowledged: true,
+      },
+    };
     const prefix = '/api/v1/payments';
     const rejected = await app.inject({ method: 'POST', url: prefix + '/provision', payload });
     expect(rejected.statusCode).toBe(403);
@@ -393,6 +407,18 @@ it('uses the real checkout routes, encrypted mail outbox and CSRF before any ban
       origin: config.CORS_ORIGINS[0],
       'x-csrf-token': csrf.json().csrfToken,
     };
+    for (const invalid of [
+      { ...payload, inn: '0102030409' },
+      { ...payload, legalAcceptance: { ...payload.legalAcceptance, personalDataConsent: false } },
+    ]) {
+      const result = await app.inject({
+        method: 'POST',
+        url: prefix + '/provision',
+        headers,
+        payload: invalid,
+      });
+      expect(result.statusCode).toBe(400);
+    }
     const accepted = await app.inject({
       method: 'POST',
       url: prefix + '/provision',
@@ -410,6 +436,15 @@ it('uses the real checkout routes, encrypted mail outbox and CSRF before any ban
     const tokenUrl = new URL(mail.text.match(/https?:\/\/[^\s]+/)![0]);
     const hash = new URLSearchParams(tokenUrl.hash.slice(1));
     const proof = { id: hash.get('order'), token: hash.get('token') };
+    const [[saved]] = await db.pool.execute<RowDataPacket[]>(
+      'SELECT organization_inn, legal_version, legal_accepted_at FROM payment_orders WHERE id=?',
+      [proof.id],
+    );
+    expect(saved).toMatchObject({
+      organization_inn: '0102030406',
+      legal_version: '1.0',
+      legal_accepted_at: expect.any(Date),
+    });
     const payment = await app.inject({
       method: 'POST',
       url: prefix + '/guest/start',
@@ -432,6 +467,11 @@ it('uses the real checkout routes, encrypted mail outbox and CSRF before any ban
       [email],
     );
     expect(confirmation).toHaveLength(1);
+    const [[organization]] = await db.pool.execute<RowDataPacket[]>(
+      'SELECT o.inn FROM payments p JOIN organizations o ON p.organization_id=o.id WHERE p.order_id=?',
+      [proof.id],
+    );
+    expect(organization?.inn).toBe('0102030406');
   } finally {
     await app.close();
     redis.disconnect();
@@ -547,6 +587,14 @@ it.runIf(process.env.PAYMENT_BROWSER_TEST === '1')(
       }
       await page.goto(origin + '/checkout?tariff=' + tariff);
       await page.getByLabel('Название организации').fill(organization);
+      await page.getByLabel('ИНН организации или ИП').fill('0102030406');
+      const acknowledgements = page.getByRole('group', { name: 'Документы при регистрации' });
+      await browserExpect(acknowledgements.getByRole('checkbox')).toHaveCount(3);
+      await browserExpect(acknowledgements.getByRole('link')).toHaveCount(3);
+      for (const badge of await acknowledgements.getByRole('checkbox').all()) {
+        await browserExpect(badge).not.toBeChecked();
+        await badge.check();
+      }
       await page.getByLabel('Email директора').fill(email);
       await page.getByLabel('Количество сотрудников').fill('2');
       await page.getByRole('button', { name: 'Отправить ссылку подтверждения' }).click();
@@ -580,13 +628,14 @@ it.runIf(process.env.PAYMENT_BROWSER_TEST === '1')(
       await page.getByRole('button', { name: 'Обновить статус' }).click();
       await browserExpect(page.getByText('Оплата подтверждена, подписка оформлена.')).toBeVisible();
       const [[record]] = await db.pool.execute<RowDataPacket[]>(
-        `SELECT p.application_status,p.status,o.name,s.id subscriptionId FROM payments p
+        `SELECT p.application_status,p.status,o.name,o.inn,s.id subscriptionId FROM payments p
          JOIN organizations o ON o.id=p.organization_id
          JOIN subscriptions s ON s.id=p.subscription_id WHERE p.order_id=?`,
         [bank.OrderId],
       );
       expect(record).toMatchObject({
         name: organization,
+        inn: '0102030406',
         status: 'SUCCEEDED',
         application_status: 'APPLIED',
       });
@@ -676,4 +725,96 @@ it('resumes a captured operation after an abandoned reconciliation lease', async
     status: 'SUCCEEDED',
     applicationStatus: 'APPLIED',
   });
+});
+
+it('local simulator keeps an exact server price, unique QR and no bank configuration', async () => {
+  const provider = new LocalSimulationProvider(
+    db,
+    localSimulationUrl('http://127.0.0.1:8082'),
+    config.APP_SECRET,
+  );
+  const f = fixture(
+    () =>
+      new PaymentsService(db, provider, async () => {
+        throw Error('Isolated synthetic apply');
+      }),
+  );
+  const id = await f.create();
+  await expect(f.service.start(id)).rejects.toMatchObject({ code: 'EMAIL_CONFIRMATION_REQUIRED' });
+  await f.service.guest(id, f.token, true);
+  const opened = await f.service.start(id);
+  const qr = new URL(opened.qr!);
+  expect(qr.pathname).toMatch(/^\/simulation\/pay\//);
+  const token = new URLSearchParams(qr.hash.slice(1)).get('token')!,
+    paymentId = qr.pathname.split('/').pop()!;
+  expect(await provider.preview(paymentId, token)).toMatchObject({
+    amount: '123.45',
+    currency: 'RUB',
+    status: 'PENDING',
+  });
+  expect((await f.service.start(id)).qr).toBe(opened.qr);
+  await expect(provider.preview(paymentId, 'a'.repeat(43))).rejects.toMatchObject({ status: 404 });
+  await expect(provider.preview(randomUUID(), token)).rejects.toMatchObject({ status: 404 });
+  expect(() => localSimulationUrl('https://example.com')).toThrow();
+});
+it('local confirmation is atomic and survives provider restart without duplicate orders', async () => {
+  const provider = new LocalSimulationProvider(
+      db,
+      localSimulationUrl('http://127.0.0.1:8082'),
+      config.APP_SECRET,
+    ),
+    f = fixture(
+      () =>
+        new PaymentsService(db, provider, async () => {
+          throw Error('Synthetic deferred apply');
+        }),
+    ),
+    id = await f.create();
+  await f.service.guest(id, f.token, true);
+  const opened = await f.service.start(id),
+    qr = new URL(opened.qr!),
+    token = new URLSearchParams(qr.hash.slice(1)).get('token')!,
+    paymentId = qr.pathname.split('/').pop()!;
+  expect(
+    await Promise.all([provider.confirm(paymentId, token), provider.confirm(paymentId, token)]),
+  ).toEqual([id, id]);
+  await f.service.reconcile(id).catch(() => {});
+  expect(await f.service.guest(id, f.token)).toMatchObject({ status: 'SUCCEEDED' });
+  const restarted = new LocalSimulationProvider(
+    db,
+    localSimulationUrl('http://127.0.0.1:8082'),
+    config.APP_SECRET,
+  );
+  expect((await restarted.getPayment(paymentId)).status).toBe('SUCCEEDED');
+  const [rows] = await db.pool.execute<RowDataPacket[]>(
+    'SELECT COUNT(*) count FROM payment_simulations WHERE order_id=?',
+    [id],
+  );
+  expect(Number(rows[0]!.count)).toBe(1);
+});
+it('local simulator rejects expired sessions and never accepts a bank webhook', async () => {
+  const provider = new LocalSimulationProvider(
+      db,
+      localSimulationUrl('http://127.0.0.1:8082'),
+      config.APP_SECRET,
+    ),
+    f = fixture(
+      () =>
+        new PaymentsService(db, provider, async () => {
+          throw Error('Unused');
+        }),
+    ),
+    id = await f.create();
+  await f.service.guest(id, f.token, true);
+  const opened = await f.service.start(id),
+    qr = new URL(opened.qr!),
+    token = new URLSearchParams(qr.hash.slice(1)).get('token')!,
+    paymentId = qr.pathname.split('/').pop()!;
+  await db.pool.execute(
+    'UPDATE payment_simulations SET expires_at=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 1 SECOND) WHERE id=?',
+    [paymentId],
+  );
+  expect((await provider.preview(paymentId, token)).status).toBe('CANCELLED');
+  await expect(provider.confirm(paymentId, token)).rejects.toMatchObject({ code: 'ORDER_EXPIRED' });
+  expect(() => provider.verifyWebhook()).toThrow();
 });

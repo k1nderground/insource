@@ -40,5 +40,6 @@ export * from './chat.js';
 export * from './notifications.js';
 
 export * from './billing.js';
+export * from './registration.js';
 
 export * from './ratings.js';

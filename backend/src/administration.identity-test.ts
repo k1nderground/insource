@@ -214,13 +214,18 @@ it.runIf(!!process.env.ADMIN_BROWSER_URL)(
           const account = page.getByRole('row').filter({ hasText: customer.email });
           await browserExpect(account.getByText(display, { exact: true })).toBeVisible();
           await browserExpect(account.locator('img')).toHaveCount(0);
-          await account.getByRole('link', { name: 'Открыть' }).click();
+          await account.getByRole('button', { name: 'Действия с записью', exact: true }).click();
+          await page.getByRole('menuitem', { name: 'Просмотреть', exact: true }).click();
           await page.getByLabel('Основание просмотра').fill(reason);
           await page.getByRole('button', { name: 'Открыть карточку' }).click();
+          await page.getByRole('button', { name: 'Действия с записью', exact: true }).click();
           await page.getByLabel('Операция').selectOption('BLOCK');
           await page.getByLabel('Основание', { exact: true }).fill(reason);
-          page.once('dialog', (popup) => void popup.accept());
           await page.getByRole('button', { name: 'Подтвердить действие' }).click();
+          await page
+            .getByRole('dialog', { name: 'Заблокировать?', exact: true })
+            .getByRole('button', { name: 'Подтвердить', exact: true })
+            .click();
           await browserExpect(page.getByText('Действие выполнено')).toBeVisible();
           await nav.getByRole('link', { name: 'Журнал действий' }).click();
           await browserExpect(

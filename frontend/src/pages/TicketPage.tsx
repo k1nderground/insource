@@ -1,3 +1,7 @@
+import './ticket-detail.css';
+import { clientConfig } from '../config';
+import { ActionForm, ActionMenu } from '../components/Ui';
+import { EditorForm } from '../components/Ui';
 import { useAuth } from '../features/auth/AuthProvider';
 import { ClientRating } from '../components/ClientRating';
 import { TicketChat } from '../components/TicketChat';
@@ -84,9 +88,45 @@ function localDate(value: string | null) {
   const d = new Date(value);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
+function TicketDescriptionImage({ path }: { path: string }) {
+  const [preview, setPreview] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (!controller.signal.aborted && typeof reader.result === 'string')
+        setPreview(reader.result);
+    };
+    api<Blob>(path, { responseType: 'blob', signal: controller.signal })
+      .then((blob) => {
+        if (
+          !controller.signal.aborted &&
+          blob.size &&
+          ['image/png', 'image/jpeg', 'image/webp'].includes(blob.type)
+        )
+          reader.readAsDataURL(blob);
+      })
+      .catch(() => {});
+    return () => {
+      controller.abort();
+      if (reader.readyState === FileReader.LOADING) reader.abort();
+    };
+  }, [path]);
+  const href = clientConfig.apiBase + path;
+  return preview ? (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Открыть изображение к описанию"
+    >
+      <img src={preview} alt="Изображение к описанию тикета" className="ticket-description-image" />
+    </a>
+  ) : null;
+}
 export function TicketPage() {
   const { user } = useAuth();
-  const { id } = useParams(),
+  const { id, editorId } = useParams(),
     [params] = useSearchParams(),
     navigate = useNavigate();
   const scope = new URLSearchParams();
@@ -224,7 +264,11 @@ export function TicketPage() {
       ...(c.priority ? { priority: String(f.get('priority')) } : {}),
       ...(c.category ? { categoryId: String(f.get('categoryId')) || null } : {}),
     };
-    void perform(() => api<{ ticket: TicketView }>(base + suffix, { method: 'PATCH', body }));
+    void perform(async () => {
+      const result = await api<{ ticket: TicketView }>(base + suffix, { method: 'PATCH', body });
+      if (editorId) navigate(base + suffix);
+      return result;
+    });
   }
   function action(name: TicketAction) {
     if (!ticket) return;
@@ -246,6 +290,7 @@ export function TicketPage() {
     );
   }
   const c = ticket?.capabilities;
+  const canEditParameters = c && (c.edit || c.deadline || c.priority || c.category);
   return (
     <WorkspaceLayout variant="wide" title={ticket?.title || 'Тикет'}>
       {error && <p role="alert">{error}</p>}
@@ -254,9 +299,13 @@ export function TicketPage() {
       {ticket && c && (
         <>
           <div className="ticket-overview">
-            <section aria-label="Описание" className="workspace-panel">
+            <section aria-label="Описание" className="workspace-panel ticket-description-panel">
               <h2>Описание</h2>
               <p className="ticket-description">{ticket.description}</p>
+              <TicketDescriptionImage
+                key={base + suffix}
+                path={base + '/description-image' + suffix}
+              />
             </section>
             <div className="ticket-properties">
               <div className="workspace-actions">
@@ -312,8 +361,13 @@ export function TicketPage() {
               {closeReasons[ticket.closedReason] || ticket.closedReason}. Подробности — в истории.
             </p>
           )}
-          {(c.edit || c.deadline || c.priority || c.category) && (
-            <form onSubmit={patch} key={ticket.version}>
+          {canEditParameters && editorId === 'parameters' && (
+            <EditorForm
+              editorId="parameters"
+              title="Параметры тикета"
+              onSubmit={patch}
+              key={ticket.version}
+            >
               <fieldset disabled={busy}>
                 <h2>Параметры тикета</h2>
                 {c.edit && (
@@ -377,13 +431,13 @@ export function TicketPage() {
                 )}
                 <button>Сохранить параметры</button>
               </fieldset>
-            </form>
+            </EditorForm>
           )}
           <fieldset disabled={busy}>
             <h2>Действия</h2>
             {c.accept && <button onClick={() => action('accept')}>Принять в работу</button>}
             {(c.assign || c.transfer) && (
-              <>
+              <ActionForm title="Назначить или передать" onSubmit={(e) => e.preventDefault()}>
                 <label>
                   Сотрудник
                   <select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
@@ -405,39 +459,56 @@ export function TicketPage() {
                     Передать сотруднику
                   </button>
                 )}
-              </>
+              </ActionForm>
             )}
             {c.complete && <button onClick={() => action('complete')}>Работа выполнена</button>}
             {c.confirm && <button onClick={() => action('confirm')}>Подтвердить выполнение</button>}
-            {(c.decline || c.reject || c.close) && (
-              <label>
-                Причина
-                <textarea
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  maxLength={2000}
-                />
-              </label>
-            )}
-            {c.decline && (
-              <button disabled={!reason.trim()} onClick={() => action('decline')}>
-                Отказаться с причиной
-              </button>
-            )}
-            {c.reject && (
-              <button disabled={!reason.trim()} onClick={() => action('reject')}>
-                Проблема не решена
-              </button>
-            )}
-            {c.close && (
-              <button disabled={!reason.trim()} onClick={() => action('close')}>
-                {!ticket.organizationId
-                  ? 'Отменить общий тикет'
-                  : c.confirm
-                    ? 'Закрыть с причиной'
-                    : 'Завершить с причиной'}
-              </button>
-            )}
+            {(canEditParameters || c.decline || c.reject || c.close) && (
+              <ActionMenu label="Другие действия с тикетом">
+                {canEditParameters && (
+                  <Link to={base + '/edit/parameters' + (params.size ? '?' + params : '')}>
+                    Параметры тикета
+                  </Link>
+                )}
+                {(c.decline || c.reject || c.close) && (
+                  <ActionForm
+                    title="Отказ или завершение с причиной"
+                    onSubmit={(e) => e.preventDefault()}
+                  >
+                    {' '}
+                    {(c.decline || c.reject || c.close) && (
+                      <label>
+                        Причина
+                        <textarea
+                          value={reason}
+                          onChange={(e) => setReason(e.target.value)}
+                          maxLength={2000}
+                        />
+                      </label>
+                    )}
+                    {c.decline && (
+                      <button disabled={!reason.trim()} onClick={() => action('decline')}>
+                        Отказаться с причиной
+                      </button>
+                    )}
+                    {c.reject && (
+                      <button disabled={!reason.trim()} onClick={() => action('reject')}>
+                        Проблема не решена
+                      </button>
+                    )}
+                    {c.close && (
+                      <button disabled={!reason.trim()} onClick={() => action('close')}>
+                        {!ticket.organizationId
+                          ? 'Отменить общий тикет'
+                          : c.confirm
+                            ? 'Закрыть с причиной'
+                            : 'Завершить с причиной'}
+                      </button>
+                    )}
+                  </ActionForm>
+                )}
+              </ActionMenu>
+            )}{' '}
             {c.reopen && <button onClick={() => action('reopen')}>Открыть повторно</button>}
             {c.crossOrganizationTransfer && (
               <>
@@ -449,6 +520,7 @@ export function TicketPage() {
                 <label>
                   Новая организация
                   <select
+                    className="ticket-transfer-select"
                     value={target}
                     onChange={(e) => {
                       setTarget(e.target.value);
@@ -467,6 +539,7 @@ export function TicketPage() {
                   <label>
                     Категория в новой организации
                     <select
+                      className="ticket-transfer-select"
                       value={targetCategory}
                       onChange={(e) => setTargetCategory(e.target.value)}
                     >
@@ -487,8 +560,10 @@ export function TicketPage() {
             )}
           </fieldset>
           {c.history && (
-            <>
-              <h2>История изменений</h2>
+            <details className="workspace-panel">
+              <summary>
+                История изменений <span aria-hidden="true">⌄</span>
+              </summary>
               {history.map((h) => (
                 <article key={h.id}>
                   <p>
@@ -519,7 +594,7 @@ export function TicketPage() {
                   Более ранние события
                 </button>
               </nav>
-            </>
+            </details>
           )}
         </>
       )}

@@ -1,3 +1,4 @@
+import { LocalSimulationProvider, localSimulationUrl } from './simulation.js';
 import { MailService } from '../../mail/service.js';
 import type { PaymentProvider } from './provider.js';
 import type { Config } from '../../config.js';
@@ -7,6 +8,18 @@ import { TBankProvider } from './tbank.js';
 import { AppError } from '../../errors.js';
 
 export function paymentRuntime(config: Config, runtime: OrganizationRuntime) {
+  if (config.PAYMENT_SIMULATION) {
+    if (process.env.TBANK_DEMO_TERMINAL) throw new Error('Choose one payment mode');
+    return createPaymentsService(
+      runtime,
+      new LocalSimulationProvider(
+        runtime.organizations.db,
+        localSimulationUrl(config.PAYMENT_SIMULATION_PUBLIC_URL || config.AUTH_APP_URL),
+        config.APP_SECRET,
+      ),
+      new MailService(config),
+    );
+  }
   const key = process.env.TBANK_DEMO_TERMINAL;
   if (!key) return undefined;
   if (!config.MYSQL_DATABASE.endsWith('_test'))
@@ -37,6 +50,7 @@ export function createPaymentsService(
           verify: async () => ({
             confirmationId: order.confirmationId,
             organizationName: order.organizationName!,
+            ...(order.organizationInn ? { organizationInn: order.organizationInn } : {}),
             directorEmail: order.directorEmail!,
             tariffVersionId: tariff.public_id,
             employeeLimit: order.employeeSeats,
@@ -90,7 +104,14 @@ export function createPaymentsService(
         const email =
           buyer.email ??
           (buyer.userId && (await organizations.auth.users.byId(buyer.userId, tx))?.email);
-        if (email) await mail.enqueuePaymentConfirmation(tx, email, buyer.id, buyer.amount);
+        if (email)
+          await mail.enqueuePaymentConfirmation(
+            tx,
+            email,
+            buyer.id,
+            buyer.amount,
+            provider.code === 'local-simulation',
+          );
       }),
   );
   subscriptions.hasChangePayment = (id, tx) => service.hasChangePayment(id, tx);

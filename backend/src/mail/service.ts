@@ -40,10 +40,15 @@ export class MailService {
     email: string,
     order: string,
     amount: string,
+    simulated = false,
   ) {
     const payload = this.encrypt({
-      subject: 'InSource: подтверждение оплаты подписки',
-      text: `Оплата заказа ${order} подтверждена. Сумма: ${amount} RUB. Подписка оформлена. Режим: DEMO.`,
+      subject: simulated
+        ? 'InSource: имитация оплаты завершена'
+        : 'InSource: подтверждение оплаты подписки',
+      text: simulated
+        ? `Заказ ${order} оформлен в локальном имитаторе. Сумма: ${amount} RUB. Деньги не списывались.`
+        : `Оплата заказа ${order} подтверждена. Сумма: ${amount} RUB. Подписка оформлена. Режим: DEMO.`,
     });
     await tx.execute(
       'INSERT INTO email_outbox (recipient_email, template_key, payload) VALUES (?,?,?)',

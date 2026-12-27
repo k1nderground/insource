@@ -1,3 +1,8 @@
+import { FieldInput, FieldPhone, ValidatedForm } from '../components/FormValidation';
+import {
+  RegistrationAcceptance,
+  readRegistrationAcceptance,
+} from '../components/RegistrationAcceptance';
 import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -18,9 +23,12 @@ export function ClientRegistrationPage({ employee = false }: { employee?: boolea
     setBusy(true);
     setError('');
     const form = new FormData(event.currentTarget);
+    const legalAcceptance = readRegistrationAcceptance(form);
+    for (const field of ['personalDataConsent', 'termsAccepted', 'privacyAcknowledged'])
+      form.delete(field);
     const body = employee
-      ? { token, email: String(form.get('email')) }
-      : Object.fromEntries(form.entries());
+      ? { token, email: String(form.get('email')), legalAcceptance }
+      : { ...Object.fromEntries(form.entries()), legalAcceptance };
     try {
       await api(employee ? '/employees/claim' : '/clients/register', { method: 'POST', body });
       setMessage(
@@ -34,45 +42,46 @@ export function ClientRegistrationPage({ employee = false }: { employee?: boolea
   }
   return (
     <WorkspaceLayout
+      sidebar={false}
       variant="form"
       title={employee ? 'Активация места сотрудника' : 'Регистрация клиента'}
     >
       {message ? (
         <p role="status">{message}</p>
       ) : (
-        <form onSubmit={submit}>
+        <ValidatedForm onSubmit={submit}>
           {!employee && (
             <>
               <label>
                 Код организации
-                <input name="code" required maxLength={43} />
+                <FieldInput name="code" data-validate="org-code" required maxLength={43} />
               </label>
               <label>
                 Имя
-                <input name="firstName" required maxLength={100} />
+                <FieldInput name="firstName" required maxLength={100} />
               </label>
               <label>
                 Фамилия
-                <input name="lastName" required maxLength={100} />
+                <FieldInput name="lastName" required maxLength={100} />
               </label>
               <label>
                 Компания
-                <input name="companyName" required maxLength={190} />
+                <FieldInput name="companyName" required maxLength={190} />
               </label>
               <label>
                 Телефон
-                <input name="phone" maxLength={32} />
+                <FieldPhone name="phone" maxLength={32} />
               </label>
             </>
           )}
           <label>
             Электронная почта
-            <input type="email" name="email" required maxLength={254} />
+            <FieldInput type="email" name="email" required maxLength={254} />
           </label>
           {!employee && (
             <label>
               Пароль
-              <input
+              <FieldInput
                 type="password"
                 name="password"
                 required
@@ -86,10 +95,11 @@ export function ClientRegistrationPage({ employee = false }: { employee?: boolea
             <p role="alert">Откройте полную ссылку, полученную от директора.</p>
           )}
           {error && <p role="alert">{error}</p>}
+          <RegistrationAcceptance />
           <button disabled={busy || (employee && !token)}>
             {busy ? 'Отправляем…' : 'Продолжить'}
           </button>
-        </form>
+        </ValidatedForm>
       )}
       <Link to="/login">Войти</Link>
     </WorkspaceLayout>

@@ -9,6 +9,8 @@ export default defineConfig({
     'subscriptions.spec.mjs',
     'payments.spec.mjs',
     'workspace.spec.mjs',
+    'organization-ui.spec.mjs',
+    'workbench.spec.mjs',
   ],
   workers: 1,
   retries: 0,

@@ -1,0 +1,40 @@
+.phone-field {
+  --phone-indent: 42px;
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.phone-field-flag {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  line-height: 1;
+}
+
+.phone-field input.phone-field-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding-inline-start: var(--phone-indent);
+}
+
+.phone-field-scaffold {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  inset-inline: calc(var(--phone-indent) + 1px) 10px;
+  transform: translateY(-50%);
+  color: var(--muted, #52675e);
+  opacity: 0.75;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: pre;
+}
+
+.phone-field-scaffold > span {
+  color: transparent;
+}

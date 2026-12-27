@@ -96,6 +96,12 @@ try {
   assert.equal(
     (
       await director.mutate('POST', '/auth/activation', {
+        legalAcceptance: {
+          version: '1.0',
+          personalDataConsent: true,
+          termsAccepted: true,
+          privacyAcknowledged: true,
+        },
         token: await mailToken(email, 'activate'),
         password: PASSWORD,
         firstName: 'E2E Director',
@@ -140,12 +146,29 @@ try {
   const staffEmail = `e2e-staff-${randomUUID()}@identity.test`,
     staff = new Browser();
   assert.equal(
-    (await staff.mutate('POST', '/employees/claim', { token, email: staffEmail })).status,
+    (
+      await staff.mutate('POST', '/employees/claim', {
+        legalAcceptance: {
+          version: '1.0',
+          personalDataConsent: true,
+          termsAccepted: true,
+          privacyAcknowledged: true,
+        },
+        token,
+        email: staffEmail,
+      })
+    ).status,
     202,
   );
   assert.equal(
     (
       await staff.mutate('POST', '/auth/activation', {
+        legalAcceptance: {
+          version: '1.0',
+          personalDataConsent: true,
+          termsAccepted: true,
+          privacyAcknowledged: true,
+        },
         token: await mailToken(staffEmail, 'activate'),
         password: PASSWORD,
         firstName: 'E2E Employee',
@@ -198,6 +221,12 @@ try {
   assert.equal(
     (
       await client.mutate('POST', '/clients/register', {
+        legalAcceptance: {
+          version: '1.0',
+          personalDataConsent: true,
+          termsAccepted: true,
+          privacyAcknowledged: true,
+        },
         code,
         email: clientEmail,
         password: PASSWORD,

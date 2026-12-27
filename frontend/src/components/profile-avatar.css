@@ -1,0 +1,31 @@
+.insource-avatar-mini,
+.insource-avatar-large {
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  flex: none;
+}
+.insource-avatar-mini {
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 0.4rem;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 0.7rem;
+}
+.insource-avatar-mini img,
+.insource-avatar-large img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.insource-avatar-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-block: 0.75rem 1rem;
+}
+.insource-avatar-picker input {
+  display: block;
+  max-width: 100%;
+}

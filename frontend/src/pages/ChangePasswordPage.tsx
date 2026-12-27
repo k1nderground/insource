@@ -1,3 +1,4 @@
+import { FieldInput, ValidatedForm } from '../components/FormValidation';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -45,11 +46,11 @@ export function ChangePasswordPage() {
           </Link>
         </p>
       ) : (
-        <form onSubmit={submit}>
+        <ValidatedForm onSubmit={submit}>
           <fieldset disabled={busy || auth.user?.readOnly}>
             <label>
               Текущий пароль
-              <input
+              <FieldInput
                 name="currentPassword"
                 type="password"
                 autoComplete="current-password"
@@ -59,7 +60,7 @@ export function ChangePasswordPage() {
             </label>
             <label>
               Новый пароль
-              <input
+              <FieldInput
                 name="newPassword"
                 type="password"
                 autoComplete="new-password"
@@ -74,7 +75,7 @@ export function ChangePasswordPage() {
             {error && <p role="alert">{error}</p>}
             <button>{busy ? 'Сохраняем…' : 'Изменить пароль'}</button>
           </fieldset>
-        </form>
+        </ValidatedForm>
       )}
     </WorkspaceLayout>
   );

@@ -1,7 +1,8 @@
 import { appendNotificationEvent } from '../notifications/index.js';
 import { randomUUID } from 'node:crypto';
+import { fileTypeFromBuffer } from 'file-type';
 import { hasPermission } from '@insource/shared';
-import type { PoolConnection } from 'mysql2/promise';
+import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import type { EventEmitter } from 'node:events';
 import type { Logger } from 'pino';
 import type {
@@ -24,6 +25,7 @@ import type { TenantContext } from '../../tenancy/context.js';
 import { AppError } from '../../errors.js';
 import { TicketRepository, type TicketRow, type TicketListScope } from './repository.js';
 import { publishTicketEvent } from './events.js';
+import { aggregateStatistics, statisticsCalendar } from './statistics.js';
 interface TicketAccess {
   row: TicketRow;
   tenant?: TenantContext;
@@ -431,8 +433,16 @@ export class TicketsService {
     }
     return result;
   }
-  async create(actor: AuthContext, input: TicketCreate): Promise<TicketView> {
+  async create(actor: AuthContext, input: TicketCreate, image?: Buffer): Promise<TicketView> {
     this.auth.authorize(actor, 'tickets.create', true);
+    let mime: string | undefined;
+    if (image) {
+      if (!image.length || image.length > 5 * 1024 * 1024)
+        throw new AppError(413, 'FILE_SIZE', 'Invalid image size');
+      mime = (await fileTypeFromBuffer(image).catch(() => undefined))?.mime;
+      if (!mime || !['image/png', 'image/jpeg', 'image/webp'].includes(mime))
+        throw new AppError(415, 'FILE_TYPE', 'Unsupported image type');
+    }
     return this.transaction(actor, true, async (current, tx, pending) => {
       this.auth.authorize(current, 'tickets.create', true);
       let orgId: string | null = null,
@@ -475,6 +485,11 @@ export class TicketsService {
         },
         tx,
       );
+      if (image && mime)
+        await tx.execute(
+          'INSERT INTO ticket_description_attachments(ticket_id,mime_type,image_bytes) VALUES(?,?,?)',
+          [id, mime, image],
+        );
       if (eligible.length) await this.repo.addVisibility(id, eligible, tx);
       const row = (await this.repo.lock(publicId, tx))!;
       await this.record(
@@ -550,10 +565,57 @@ export class TicketsService {
     );
     return rows.map((row) => String(row.id));
   }
+  async descriptionImage(actor: AuthContext, id: string, scope: TicketScope) {
+    return this.transaction(actor, false, async (current, tx) => {
+      const grant = await this.access(current, id, scope, tx);
+      // An unaccepted common ticket must not expose screenshots to prospective organizations.
+      if (!grant.row.organization_id && !grant.owner) return undefined;
+      const [rows] = await tx.execute<
+        (RowDataPacket & { mime_type: string; image_bytes: Buffer })[]
+      >('SELECT mime_type,image_bytes FROM ticket_description_attachments WHERE ticket_id=?', [
+        grant.row.id,
+      ]);
+      return rows[0];
+    });
+  }
   async get(actor: AuthContext, id: string, scope: TicketScope) {
     return this.transaction(actor, false, async (current, tx) =>
       this.view(current, await this.access(current, id, scope, tx), tx),
     );
+  }
+  async statistics(actor: AuthContext, organizationId: string, employeeId?: string) {
+    return this.transaction(actor, false, async (current, tx) => {
+      if (!['ORG_DIRECTOR', 'ORG_EMPLOYEE'].includes(current.user.role))
+        throw new AppError(403, 'FORBIDDEN', 'Organization staff required');
+      const access = await this.runtime.organizations.workAccess(current, organizationId, tx);
+      const director = current.user.role === 'ORG_DIRECTOR';
+      if (!director && employeeId)
+        throw new AppError(403, 'FORBIDDEN', 'Only own statistics allowed');
+      const employees = await this.runtime.employees.statisticsAudience(access.context, tx);
+      const selected = employeeId ? employees.find((e) => e.id === employeeId) : undefined;
+      if (employeeId && !selected)
+        throw new AppError(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found');
+      const selectedUserId = director ? selected?.userId : current.user.id;
+      const timezone = access.row.timezone;
+      const now = new Date();
+      const rows = await this.repo.statistics(
+        String(access.row.id),
+        statisticsCalendar(now, timezone).since,
+        now,
+        tx,
+      );
+      return aggregateStatistics({
+        now,
+        timezone,
+        employees,
+        closed: rows.closed,
+        director,
+        selectedUserId,
+        inProgress: rows.progress
+          .filter((r) => !selectedUserId || String(r.userId) === selectedUserId)
+          .reduce((sum, r) => sum + Number(r.count), 0),
+      });
+    });
   }
   async list(actor: AuthContext, query: TicketQuery): Promise<TicketPage> {
     return this.transaction(actor, false, async (current, tx) => {
@@ -950,6 +1012,10 @@ export class TicketsService {
     const closed = (await this.repo.lock(old.public_id, tx))!,
       created = (await this.repo.lock(publicId, tx))!;
     await this.copyClientAttachments?.(old.id, created.id, actor, tx);
+    await tx.execute(
+      'INSERT INTO ticket_description_attachments(ticket_id,mime_type,image_bytes) SELECT ?,mime_type,image_bytes FROM ticket_description_attachments WHERE ticket_id=?',
+      [created.id, old.id],
+    );
     await this.record(
       actor,
       closed,

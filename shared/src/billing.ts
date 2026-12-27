@@ -23,7 +23,6 @@ export const tariffTermsSchema = z
   );
 export const tariffCreateSchema = z
   .object({
-    code: z.string().regex(/^[a-z][a-z0-9_-]{1,63}$/),
     terms: tariffTermsSchema,
     reason: billingReason,
   })
@@ -55,7 +54,7 @@ export const tariffScheduleSchema = z
 export type TariffTerms = z.infer<typeof tariffTermsSchema>;
 export interface TariffView {
   id: string;
-  code: string;
+  code?: string;
   status: (typeof tariffStates)[number];
   revision: number;
   versionId: string;

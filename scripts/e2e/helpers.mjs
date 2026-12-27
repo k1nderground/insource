@@ -110,6 +110,8 @@ export async function signIn(
   await page.goto(base + entry);
   await page.getByLabel('Электронная почта', { exact: true }).fill(email);
   await page.getByLabel('Пароль', { exact: true }).fill(password);
+  const consent = page.getByRole('checkbox', { name: /Я согласен с политикой конфиденциальности/ });
+  if (await consent.count()) await consent.check();
   const control = page.getByRole('button', { name: 'Войти', exact: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     const [response] = await Promise.all([

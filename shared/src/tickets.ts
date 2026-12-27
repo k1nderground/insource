@@ -189,3 +189,19 @@ export interface TicketEmployeeChoice {
   id: string;
   name: string;
 }
+
+export interface TicketStatistics {
+  timezone: string;
+  currentMonth: string;
+  previousMonth: string;
+  currentDay: number;
+  currentDaily: number[];
+  previousDaily: number[];
+  completed: number;
+  previousCompleted: number;
+  inProgress: number;
+  peersAverage: number | null;
+  employees: { id: string; name: string; active: boolean }[];
+  leaders: { id: string; name: string; completed: number }[];
+  laggards: { id: string; name: string; completed: number }[];
+}

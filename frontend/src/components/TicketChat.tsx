@@ -1,3 +1,5 @@
+import { WorkspaceIcon } from './Icons';
+import { ActionMenu } from './Ui';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import type { FormEvent } from 'react';
 import { io } from 'socket.io-client';
@@ -13,6 +15,20 @@ import { CHAT_LIMITS } from '@insource/shared';
 import { api, errorMessage, ApiError } from '../api/client';
 import { clientConfig } from '../config';
 import { useAuth } from '../features/auth/AuthProvider';
+function chatMessageId() {
+  // randomUUID is unavailable on plain HTTP LAN demo hosts.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 15) | 64;
+  bytes[8] = (bytes[8]! & 63) | 128;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join('-');
+}
 function Text({ value }: { value: string }) {
   return (
     <>
@@ -28,7 +44,15 @@ function Text({ value }: { value: string }) {
     </>
   );
 }
-export function TicketChat({ ticketId, suffix }: { ticketId: string; suffix: string }) {
+export function TicketChat({
+  ticketId,
+  suffix,
+  general = false,
+}: {
+  ticketId: string;
+  suffix: string;
+  general?: boolean;
+}) {
   const { user } = useAuth(),
     [messages, setMessages] = useState<ChatMessage[]>([]),
     [page, setPage] = useState<ChatPage>(),
@@ -38,14 +62,19 @@ export function TicketChat({ ticketId, suffix }: { ticketId: string; suffix: str
     [syncError, setSyncError] = useState(''),
     [busy, setBusy] = useState(false),
     [loadingOlder, setLoadingOlder] = useState(false),
-    [connection, setConnection] = useState('Подключение…');
+    [connection, setConnection] = useState('Подключение…'),
+    [newMessages, setNewMessages] = useState(false);
   const messagesRef = useRef<ChatMessage[]>([]),
     bottom = useRef<HTMLDivElement>(null),
+    history = useRef<HTMLDivElement>(null),
+    nearBottom = useRef(true),
+    preserve = useRef<{ height: number; top: number } | null>(null),
+    textarea = useRef<HTMLTextAreaElement>(null),
     input = useRef<HTMLInputElement>(null),
     generation = useRef(0),
     pendingKey = useRef<string | undefined>(undefined),
     syncing = useRef(false);
-  const root = `/chat/${ticketId}`,
+  const root = `/${general ? 'support' : 'chat'}/${ticketId}`,
     q = (values: Record<string, string> = {}) => {
       const params = new URLSearchParams(suffix.replace(/^\?/, ''));
       for (const [k, v] of Object.entries(values)) params.set(k, v);
@@ -111,7 +140,23 @@ export function TicketChat({ ticketId, suffix }: { ticketId: string; suffix: str
   }, [root, query, merge]);
   useEffect(() => {
     const epoch = ++generation.current;
-    queueMicrotask(() => void sync());
+    messagesRef.current = [];
+    nearBottom.current = true;
+    queueMicrotask(() => {
+      setMessages([]);
+      setPage(undefined);
+      setBody('');
+      setFiles([]);
+      pendingKey.current = undefined;
+      void sync();
+    });
+    if (general) {
+      const timer = setInterval(() => void sync(), 5000);
+      return () => {
+        generation.current = epoch + 1;
+        clearInterval(timer);
+      };
+    }
     const url = new URL(clientConfig.apiBase, window.location.origin);
     let alive = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -155,11 +200,11 @@ export function TicketChat({ ticketId, suffix }: { ticketId: string; suffix: str
       setSyncError('Доступ к переписке изменён.');
     });
     socket.on('disconnect', () => {
-      setConnection('Переподключение; история сохранена');
+      setConnection('Восстанавливаем соединение. История сохранена.');
       reconnect();
     });
     socket.on('connect_error', () => {
-      setConnection('Переподключение; проверяем историю через API');
+      setConnection('Связь прервана. Восстанавливаем переписку…');
       reconnect();
     });
     socket.connect();
@@ -173,14 +218,27 @@ export function TicketChat({ ticketId, suffix }: { ticketId: string; suffix: str
       socket.emit('chat:unsubscribe');
       socket.disconnect();
     };
-  }, [ticketId, suffix, sync]);
+  }, [ticketId, suffix, sync, general]);
   const lastMessageId = messages.at(-1)?.id;
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: 'nearest' });
-  }, [lastMessageId]);
+    const node = history.current;
+    if (!node) return;
+    if (preserve.current) {
+      node.scrollTop = preserve.current.top + node.scrollHeight - preserve.current.height;
+      preserve.current = null;
+      return;
+    }
+    if (nearBottom.current) {
+      node.scrollTop = node.scrollHeight;
+    } else {
+      queueMicrotask(() => setNewMessages(true));
+    }
+  }, [lastMessageId, messages.length]);
   async function older() {
     if (!messages.length) return;
     setLoadingOlder(true);
+    if (history.current)
+      preserve.current = { height: history.current.scrollHeight, top: history.current.scrollTop };
     try {
       const r = await api<ChatPage>(root + '/messages' + q({ before: messages[0]!.cursor }));
       merge(r.messages);
@@ -196,25 +254,27 @@ export function TicketChat({ ticketId, suffix }: { ticketId: string; suffix: str
     if (busy || (!body.trim() && !files.length) || !page?.canWrite) return;
     setBusy(true);
     setError('');
-    pendingKey.current ??= crypto.randomUUID();
     try {
+      pendingKey.current ??= chatMessageId();
       const form = new FormData();
       form.set('clientMessageId', pendingKey.current);
       form.set('body', body);
       files.forEach((file) => form.append('files', file));
       const r = await api<{ message: ChatMessage }>(root + '/messages' + q(), {
         method: 'POST',
-        body: form,
+        body: general ? { clientMessageId: pendingKey.current, body } : form,
         signal: AbortSignal.timeout(60000),
       });
+      nearBottom.current = true;
       merge([r.message]);
+      if (textarea.current) textarea.current.style.height = '40px';
       setBody('');
       setFiles([]);
       if (input.current) input.current.value = '';
       pendingKey.current = undefined;
       void sync();
     } catch (e) {
-      setError(errorMessage(e) + ' Повторная отправка сохранит идентификатор сообщения.');
+      setError(errorMessage(e) + ' Можно повторить отправку.');
     } finally {
       setBusy(false);
     }
@@ -260,118 +320,237 @@ export function TicketChat({ ticketId, suffix }: { ticketId: string; suffix: str
       setBusy(false);
     }
   }
+  const size = (bytes: number) =>
+    bytes < 1024
+      ? `${bytes} Б`
+      : bytes < 1024 * 1024
+        ? `${(bytes / 1024).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} КБ`
+        : `${(bytes / 1024 / 1024).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} МБ`;
+  const date = (value: string) =>
+    new Date(value).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
   return (
-    <section className="ticket-chat" aria-label="Переписка тикета">
-      <h2>Переписка</h2>
-      <p className="muted" role="status">
-        {connection}
-      </p>
+    <section
+      className="ticket-chat"
+      aria-label={general ? 'Переписка с поддержкой' : 'Переписка тикета'}
+    >
+      <header className="chat-heading">
+        <div>
+          <h2>{general ? 'Техническая поддержка' : 'Переписка'}</h2>
+          <p>
+            {general
+              ? suffix
+                ? 'История обращений'
+                : 'Сообщения текущего входа'
+              : page?.support?.state === 'ACTIVE'
+                ? 'Техническая поддержка участвует'
+                : page?.support
+                  ? 'Поддержка приглашена'
+                  : 'Клиент и организация'}
+          </p>
+        </div>
+        {page && (page.support?.canJoin || (page.canRequestSupport && !page.support)) && (
+          <ActionMenu label="Действия с перепиской">
+            {page.support?.canJoin ? (
+              <button disabled={busy} onClick={() => void support(true)}>
+                Присоединиться как поддержка
+              </button>
+            ) : (
+              <button disabled={busy} onClick={() => void support(false)}>
+                Пригласить техническую поддержку
+              </button>
+            )}
+          </ActionMenu>
+        )}
+      </header>
+      {!general && connection !== 'Обновления подключены' && (
+        <div className="chat-connection" role="status">
+          {connection}
+        </div>
+      )}
       {(error || syncError) && <p role="alert">{error || syncError}</p>}
-      {!page && !error && !syncError && <p>Загрузка переписки…</p>}
+      {!page && !error && !syncError && <p role="status">Загрузка переписки…</p>}
       {page && (
         <>
-          <button disabled={!page.hasMore || loadingOlder} onClick={() => void older()}>
-            {loadingOlder ? 'Загрузка…' : 'Предыдущие сообщения'}
-          </button>
-          <div className="chat-history" role="log" aria-live="polite">
-            {!messages.length && <p>Сообщений пока нет.</p>}
-            {messages.map((m) => (
-              <article
-                className={`chat-message ${m.author.id === user?.id ? 'chat-own' : ''} ${m.type === 'SYSTEM' ? 'chat-system' : ''}`}
-                key={m.id}
-              >
-                <header>
-                  <strong>{m.author.name}</strong>
-                  {m.author.role === 'PLATFORM_SUPPORT' && <span> · Техническая поддержка</span>}
-                  <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
-                </header>
-                <p className="ticket-description">
-                  <Text value={m.body} />
-                </p>
-                {m.attachments.map((f) => (
-                  <button key={f.id} onClick={() => void download(f)}>
-                    Скачать {f.filename} ({(f.size / 1024).toFixed(1)} KiB)
-                  </button>
-                ))}
-              </article>
-            ))}
+          <div
+            className="chat-history"
+            ref={history}
+            role="log"
+            aria-live="polite"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+              if (nearBottom.current) setNewMessages(false);
+            }}
+          >
+            {page.hasMore && (
+              <button className="chat-older" disabled={loadingOlder} onClick={() => void older()}>
+                {loadingOlder ? 'Загрузка…' : 'Предыдущие сообщения'}
+              </button>
+            )}
+            {!messages.length && (
+              <p className="muted">
+                {general ? 'Опишите, с чем нужна помощь.' : 'Начните переписку по тикету.'}
+              </p>
+            )}
+            {messages.map((m, i) => {
+              const previous = messages[i - 1],
+                newDate = !previous || date(previous.createdAt) !== date(m.createdAt),
+                grouped =
+                  !newDate &&
+                  previous?.author.id === m.author.id &&
+                  m.type !== 'SYSTEM' &&
+                  new Date(m.createdAt).getTime() - new Date(previous!.createdAt).getTime() <
+                    5 * 60000;
+              return (
+                <div key={m.id}>
+                  {newDate && <div className="chat-date">{date(m.createdAt)}</div>}
+                  <article
+                    className={`chat-message ${m.author.id === user?.id ? 'chat-own' : ''} ${m.type === 'SYSTEM' ? 'chat-system' : ''} ${grouped ? 'chat-grouped' : ''}`}
+                  >
+                    <header>
+                      <strong>
+                        {m.author.name}
+                        {m.author.role === 'PLATFORM_SUPPORT' ? ' · Техническая поддержка' : ''}
+                      </strong>
+                      <time
+                        dateTime={m.createdAt}
+                        title={new Date(m.createdAt).toLocaleString('ru-RU')}
+                      >
+                        {new Date(m.createdAt).toLocaleTimeString('ru-RU', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </time>
+                    </header>
+                    {m.body && (
+                      <p className="ticket-description">
+                        <Text value={m.body} />
+                      </p>
+                    )}
+                    {m.attachments.map((f) => (
+                      <button
+                        className="chat-file"
+                        key={f.id}
+                        onClick={() => void download(f)}
+                        aria-label={'Скачать ' + f.filename}
+                      >
+                        <WorkspaceIcon name="paperclip" />
+                        <span>
+                          {f.filename}
+                          <small>{size(f.size)}</small>
+                        </span>
+                        <WorkspaceIcon name="download" />
+                      </button>
+                    ))}
+                  </article>
+                </div>
+              );
+            })}
             <div ref={bottom} />
           </div>
-          {page.support && (
-            <p>
-              {page.support.state === 'ACTIVE'
-                ? 'Техническая поддержка участвует до закрытия тикета.'
-                : 'Участие технической поддержки запрошено.'}
-            </p>
-          )}
-          {page.support?.canJoin && (
-            <button disabled={busy} onClick={() => void support(true)}>
-              Присоединиться как поддержка
-            </button>
-          )}
-          {page.canRequestSupport && !page.support && (
-            <button disabled={busy} onClick={() => void support(false)}>
-              Пригласить техническую поддержку
+          {newMessages && (
+            <button
+              className="chat-new"
+              onClick={() => {
+                nearBottom.current = true;
+                history.current?.scrollTo({ top: history.current.scrollHeight });
+                setNewMessages(false);
+              }}
+            >
+              Новые сообщения ↓
             </button>
           )}
           {page.canWrite ? (
-            <form onSubmit={(e) => void send(e)}>
-              <label>
-                Сообщение
+            <form className="chat-composer" onSubmit={(e) => void send(e)}>
+              {!!files.length && (
+                <div className="chat-selected">
+                  {files.map((file, i) => (
+                    <div className="chat-selected-file" key={i}>
+                      <WorkspaceIcon name="paperclip" />
+                      <span>
+                        {file.name}
+                        <small> · {size(file.size)}</small>
+                      </span>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        disabled={busy}
+                        aria-label={'Убрать ' + file.name}
+                        onClick={() => {
+                          setFiles((old) => old.filter((_, index) => index !== i));
+                          if (input.current) input.current.value = '';
+                          pendingKey.current = undefined;
+                        }}
+                      >
+                        <WorkspaceIcon name="close" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="chat-composer-row">
+                {!general && (
+                  <>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label="Прикрепить файлы"
+                      title="PNG, JPEG, PDF, TXT · до 10 МБ на файл, 5 файлов"
+                      disabled={busy}
+                      onClick={() => input.current?.click()}
+                    >
+                      <WorkspaceIcon name="paperclip" />
+                    </button>
+                    <input
+                      ref={input}
+                      hidden
+                      aria-label="Вложения"
+                      type="file"
+                      multiple
+                      accept=".png,.jpg,.jpeg,.pdf,.txt"
+                      disabled={busy}
+                      onChange={(e) => select(e.target.files)}
+                    />
+                  </>
+                )}
                 <textarea
+                  ref={textarea}
+                  aria-label="Сообщение"
+                  placeholder="Написать сообщение…"
                   value={body}
+                  rows={1}
                   maxLength={16000}
                   disabled={busy}
                   onChange={(e) => {
                     setBody(e.target.value);
                     pendingKey.current = undefined;
+                    e.target.style.height = '40px';
+                    e.target.style.height = Math.min(e.target.scrollHeight, 160) + 'px';
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    if (
+                      e.key === 'Enter' &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing &&
+                      window.matchMedia('(pointer:fine)').matches
+                    ) {
                       e.preventDefault();
                       e.currentTarget.form?.requestSubmit();
                     }
                   }}
                 />
-              </label>
-              <p className="muted">Enter — отправить, Shift+Enter — новая строка.</p>
-              <label>
-                Вложения
-                <input
-                  ref={input}
-                  type="file"
-                  multiple
-                  accept=".png,.jpg,.jpeg,.pdf,.txt"
-                  disabled={busy}
-                  onChange={(e) => select(e.target.files)}
-                />
-              </label>
-              <p className="muted">
-                PNG, JPEG, PDF, UTF-8 TXT. До 10 MiB на файл, 5 файлов и 25 MiB на сообщение.
-              </p>
-              {files.map((file, i) => (
-                <p key={i}>
-                  {file.name}{' '}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      setFiles((old) => old.filter((_, index) => index !== i));
-                      if (input.current) input.current.value = '';
-                      pendingKey.current = undefined;
-                    }}
-                  >
-                    Убрать
-                  </button>
-                </p>
-              ))}
-              <button disabled={busy || (!body.trim() && !files.length)}>
-                {busy ? 'Сохранение сообщения и файлов…' : 'Отправить'}
-              </button>
+                <button
+                  className="icon-button send-button"
+                  aria-label={busy ? 'Отправка…' : 'Отправить'}
+                  disabled={busy || (!body.trim() && !files.length)}
+                >
+                  <WorkspaceIcon name="send" />
+                </button>
+              </div>
               {busy && <progress aria-label="Отправка сообщения" />}
             </form>
           ) : (
-            <p>Переписка доступна только для чтения.</p>
+            <p className="chat-read-only">Переписка доступна только для чтения.</p>
           )}
         </>
       )}

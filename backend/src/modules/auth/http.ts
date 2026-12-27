@@ -150,6 +150,7 @@ export async function registerAuthRoutes(app: FastifyInstance, identity: AuthSer
     await identity.consumeVerification(body.token, {
       password: body.password,
       firstName: body.firstName,
+      legalVersion: body.legalAcceptance.version,
     });
     http.clear(reply);
     return reply.code(204).send();

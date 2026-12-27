@@ -6,6 +6,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   emailSchema,
+  organizationInnSchema,
   type OrganizationDetail,
   type OrganizationSettings,
   type OrganizationView,
@@ -21,6 +22,7 @@ import { OrganizationRepository, type OrgRow } from './repository.js';
 export interface VerifiedOrganizationPayment {
   confirmationId: string;
   organizationName: string;
+  organizationInn?: string;
   directorEmail: string;
   employeeLimit: number;
   tariffVersionId?: string;
@@ -445,6 +447,7 @@ export class OrganizationsService {
       .object({
         confirmationId: z.string().min(1).max(190),
         organizationName: z.string().trim().min(1).max(190),
+        organizationInn: organizationInnSchema.optional(),
         directorEmail: emailSchema,
         employeeLimit: z.number().int().min(0).max(10000),
         tariffVersionId: z.uuid().optional(),
@@ -482,7 +485,13 @@ export class OrganizationsService {
             input.flow === (trial ? 'DIRECTOR_TRIAL' : 'DIRECTOR_PAYMENT') &&
             input.reference === receipt.confirmationId,
           attach: async (userId) => {
-            const org = await this.repo.create(publicId, receipt.organizationName, userId, tx);
+            const org = await this.repo.create(
+              publicId,
+              receipt.organizationName,
+              userId,
+              tx,
+              receipt.organizationInn,
+            );
             await this.repo.bindReceipt(receipt.confirmationId, org, tx);
             if (receipt.tariffVersionId)
               await (

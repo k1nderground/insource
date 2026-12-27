@@ -1,3 +1,4 @@
+import { ActionForm } from '../components/Ui';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../api/client';
@@ -57,7 +58,8 @@ export function ExportsPanel() {
   }
   return (
     <>
-      <form
+      <ActionForm
+        title="Создать экспорт"
         onSubmit={(event) => {
           event.preventDefault();
           const f = new FormData(event.currentTarget);
@@ -95,7 +97,7 @@ export function ExportsPanel() {
           </label>
           <button>Создать экспорт</button>
         </fieldset>
-      </form>
+      </ActionForm>
       {error && <p role="alert">{error}</p>}
       {!items.length && <p>Заданий на этой странице нет.</p>}
       {items.map((job) => (

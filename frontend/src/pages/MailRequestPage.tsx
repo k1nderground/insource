@@ -1,3 +1,4 @@
+import { FieldInput, ValidatedForm } from '../components/FormValidation';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, errorMessage } from '../api/client';
@@ -35,15 +36,15 @@ export function MailRequestPage({ verification = false }: { verification?: boole
           ? 'Ссылка подтверждения действует 7 дней.'
           : 'Укажите подтверждённую почту. Ссылка восстановления действует 30 минут.'}
       </p>
-      <form onSubmit={submit}>
+      <ValidatedForm onSubmit={submit}>
         <label>
           Электронная почта
-          <input name="email" type="email" autoComplete="email" required maxLength={254} />
+          <FieldInput name="email" type="email" autoComplete="email" required maxLength={254} />
         </label>
         {error && <p role="alert">{error}</p>}
         {message && <p role="status">{message}</p>}
         <button disabled={busy || !!message}>{busy ? 'Отправляем…' : 'Отправить письмо'}</button>
-      </form>
+      </ValidatedForm>
     </WorkspaceLayout>
   );
 }

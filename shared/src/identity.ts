@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { registrationAcceptanceSchema } from './registration.js';
 export const roles = [
   'PLATFORM_ADMIN',
   'PLATFORM_SUPPORT',
@@ -76,7 +77,10 @@ export const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const tokenRequestSchema = z.object({ token: tokenSchema }).strict();
 export const resetSchema = z.object({ token: tokenSchema, password: passwordSchema }).strict();
 export const activationSchema = resetSchema
-  .extend({ firstName: z.string().trim().min(1).max(100) })
+  .extend({
+    firstName: z.string().trim().min(1).max(100),
+    legalAcceptance: registrationAcceptanceSchema,
+  })
   .strict();
 export const changePasswordSchema = z
   .object({ currentPassword: z.string().min(1).max(128), newPassword: passwordSchema })

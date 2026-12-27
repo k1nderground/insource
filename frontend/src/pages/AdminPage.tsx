@@ -1,3 +1,5 @@
+import { FieldInput } from '../components/FormValidation';
+import { ActionForm, ActionMenu, useConfirm } from '../components/Ui';
 import { ExportsPanel } from './ExportsPanel';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -115,7 +117,8 @@ const states: Record<string, string> = {
   up: 'Работает',
   unavailable: 'Недоступно',
   unknown: 'Неизвестно',
-  'tbank-demo': 'Т-Банк DEMO',
+  'tbank-demo': 'Т-Банк (режим проверки)',
+  'local-simulation': 'Локальная оплата',
   tbank: 'Т-Банк',
 };
 function format(value: Row[string], key: string) {
@@ -135,6 +138,7 @@ function Table({
   keys: string[];
   href?: (row: Row) => string | undefined;
 }) {
+  const { user } = useAuth();
   if (!items.length) return <p>Записей нет.</p>;
   return (
     <div className="admin-table-scroll" tabIndex={0} role="region" aria-label="Результаты">
@@ -153,9 +157,41 @@ function Table({
           {items.map((row, i) => (
             <tr key={String(row.id ?? i)}>
               {keys.map((key) => (
-                <td key={key}>{format(row[key], key)}</td>
+                <td key={key} data-label={labels[key] ?? key}>
+                  {format(row[key], key)}
+                </td>
               ))}
-              {href && <td>{href(row) ? <Link to={href(row)!}>Открыть</Link> : '—'}</td>}
+              {href && (
+                <td>
+                  {href(row) ? (
+                    <ActionMenu label="Действия с записью">
+                      <Link to={href(row)!}>Просмотреть</Link>
+                      {user?.role === 'PLATFORM_ADMIN' &&
+                        !user.readOnly &&
+                        row.role !== 'PLATFORM_ADMIN' &&
+                        /\/admin\/(organizations|users)\//.test(href(row)!) && (
+                          <>
+                            {row.status === 'ACTIVE' && (
+                              <Link to={href(row)! + '?action=BLOCK'}>Заблокировать</Link>
+                            )}
+                            {row.status === 'BLOCKED' && (
+                              <Link to={href(row)! + '?action=UNBLOCK'}>Разблокировать</Link>
+                            )}
+                            {href(row)!.includes('/organizations/') &&
+                              ['ACTIVE', 'BLOCKED', 'ARCHIVED'].includes(String(row.status)) &&
+                              (row.status === 'ARCHIVED' ? (
+                                <Link to={href(row)! + '?action=RESTORE'}>Восстановить</Link>
+                              ) : (
+                                <Link to={href(row)! + '?action=ARCHIVE'}>Архивировать</Link>
+                              ))}
+                          </>
+                        )}
+                    </ActionMenu>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -308,6 +344,9 @@ const operations: Record<string, string> = {
   RESTORE: 'Восстановить организацию',
 };
 function Entity({ section, id, canWrite }: { section: Section; id: string; canWrite: boolean }) {
+  const confirm = useConfirm();
+  const [actionParams] = useSearchParams();
+  const requestedAction = actionParams.get('action') || '';
   const [reason, setReason] = useState('');
   const [revision, setRevision] = useState(0);
   const [message, setMessage] = useState('');
@@ -327,7 +366,9 @@ function Entity({ section, id, canWrite }: { section: Section; id: string; canWr
   const result = useLoad<Record<string, Row | Row[]> | Row>(path, revision);
   if (!path)
     return (
-      <form
+      <ActionForm
+        title="Основание просмотра"
+        initiallyOpen
         onSubmit={(e) => {
           e.preventDefault();
           setReason(String(new FormData(e.currentTarget).get('reason')));
@@ -338,7 +379,7 @@ function Entity({ section, id, canWrite }: { section: Section; id: string; canWr
           <input name="reason" required minLength={10} maxLength={1000} />
         </label>
         <button>Открыть карточку</button>
-      </form>
+      </ActionForm>
     );
   if (!result) return <p role="status">Загружаем карточку…</p>;
   if (!result.data) return <p role="alert">{result.error}</p>;
@@ -447,14 +488,17 @@ function Entity({ section, id, canWrite }: { section: Section; id: string; canWr
         </nav>
       )}
       {canWrite && type !== 'finance' && choices.length > 0 && (
-        <form
+        <ActionForm
+          title={operations[requestedAction] || 'Действия с записью'}
+          initiallyOpen={!!requestedAction}
           key={String(record.status)}
           onSubmit={async (e) => {
             e.preventDefault();
             if (busy) return;
             const f = new FormData(e.currentTarget),
               operation = String(f.get('operation'));
-            if (operation !== 'ARCHIVE' && !window.confirm(operations[operation] + '?')) return;
+            if (operation !== 'ARCHIVE' && !(await confirm({ title: operations[operation] + '?' })))
+              return;
             setBusy(true);
             setError('');
             setMessage('');
@@ -478,7 +522,7 @@ function Entity({ section, id, canWrite }: { section: Section; id: string; canWr
         >
           <label>
             Операция
-            <select name="operation">
+            <select name="operation" defaultValue={requestedAction || undefined}>
               {choices.map((c) => (
                 <option key={c} value={c}>
                   {operations[c]}
@@ -497,7 +541,7 @@ function Entity({ section, id, canWrite }: { section: Section; id: string; canWr
             <input name="reason" required minLength={10} maxLength={1000} />
           </label>
           <button disabled={busy}>Подтвердить действие</button>
-        </form>
+        </ActionForm>
       )}
       {type === 'finance' &&
         canWrite &&
@@ -508,18 +552,19 @@ function Entity({ section, id, canWrite }: { section: Section; id: string; canWr
           (row) => row.status !== 'PROCESSING' && row.status !== 'SUCCEEDED',
         ) ||
           record.applicationStatus === 'REVIEW') && (
-          <form
+          <ActionForm
+            title={'Финансовая операция'}
             onSubmit={async (e) => {
               e.preventDefault();
               if (busy) return;
               const f = new FormData(e.currentTarget),
                 retry = record.applicationStatus === 'REVIEW';
               if (
-                !window.confirm(
-                  retry
+                !(await confirm({
+                  title: retry
                     ? 'Повторить применение подтверждённого платежа?'
                     : `Вернуть полную сумму ${record.amount} ${record.currency} в режиме DEMO?`,
-                )
+                }))
               )
                 return;
               setBusy(true);
@@ -558,7 +603,7 @@ function Entity({ section, id, canWrite }: { section: Section; id: string; canWr
                 ? 'Повторить применение'
                 : 'Подтвердить полный возврат'}
             </button>
-          </form>
+          </ActionForm>
         )}
       {Object.entries({
         employees: 'Сотрудники',
@@ -661,7 +706,9 @@ function Special({ section, canWrite }: { section: Section; canWrite: boolean })
         <>
           <h2>Пригласить сотрудника поддержки</h2>
           {notices}
-          <form
+          <ActionForm
+            title={'Пригласить сотрудника поддержки'}
+            validateFields
             onSubmit={(e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
@@ -675,14 +722,14 @@ function Special({ section, canWrite }: { section: Section; canWrite: boolean })
           >
             <label>
               Электронная почта
-              <input type="email" name="email" required />
+              <FieldInput type="email" name="email" required maxLength={254} />
             </label>
             <label>
               Основание
-              <input name="reason" required minLength={10} maxLength={1000} />
+              <FieldInput name="reason" required minLength={10} maxLength={1000} />
             </label>
             <button disabled={busy}>Отправить приглашение</button>
-          </form>
+          </ActionForm>
         </>
       )
     );
@@ -707,67 +754,80 @@ function Special({ section, canWrite }: { section: Section; canWrite: boolean })
       const policy = policies[key]!;
       const value = policy.value;
       return (
-        <form
-          key={key + ':' + policy.revision}
-          aria-label={label}
-          onSubmit={(event) => {
-            event.preventDefault();
-            const fields = new FormData(event.currentTarget);
-            void save(
-              '/admin/settings/policies/' + key,
-              'PATCH',
-              {
-                revision: policy.revision,
-                reason: fields.get('reason'),
-                value:
-                  typeof value === 'number' ? Number(fields.get('value')) : fields.getAll('mime'),
-              },
-              'Настройка сохранена.',
-            );
-          }}
-        >
-          <fieldset disabled={!canWrite || busy}>
-            {typeof value === 'number' ? (
-              <label>
-                {label}
-                <input
-                  type="number"
-                  name="value"
-                  min={min}
-                  max={max}
-                  required
-                  defaultValue={
-                    key === 'max_file_size_bytes' ? Math.min(value, storageMaxBytes) : value
-                  }
-                />
-              </label>
-            ) : (
-              <>
-                <legend>{label}</legend>
-                {formats.map((mime) => (
-                  <label key={mime}>
-                    <input
-                      type="checkbox"
-                      name="mime"
-                      value={mime}
-                      defaultChecked={value.includes(mime)}
-                    />{' '}
-                    {mime}
-                  </label>
-                ))}
-              </>
-            )}
-            {canWrite && (
-              <>
-                <label>
-                  Основание
-                  <input name="reason" required minLength={10} maxLength={1000} />
-                </label>
-                <button>Сохранить</button>
-              </>
-            )}
-          </fieldset>
-        </form>
+        <div className="entity-row" key={key + ':' + policy.revision}>
+          <div className="entity-row-main">
+            <h3>{label}</h3>
+            <p>{Array.isArray(value) ? value.join(', ') : String(value)}</p>
+          </div>
+          {canWrite && (
+            <ActionMenu label={'Настройка ' + label}>
+              <ActionForm
+                title={'Изменить: ' + label}
+                key={key + ':' + policy.revision}
+                aria-label={label}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const fields = new FormData(event.currentTarget);
+                  void save(
+                    '/admin/settings/policies/' + key,
+                    'PATCH',
+                    {
+                      revision: policy.revision,
+                      reason: fields.get('reason'),
+                      value:
+                        typeof value === 'number'
+                          ? Number(fields.get('value'))
+                          : fields.getAll('mime'),
+                    },
+                    'Настройка сохранена.',
+                  );
+                }}
+              >
+                <fieldset disabled={!canWrite || busy}>
+                  {typeof value === 'number' ? (
+                    <label>
+                      {label}
+                      <input
+                        type="number"
+                        name="value"
+                        min={min}
+                        max={max}
+                        required
+                        defaultValue={
+                          key === 'max_file_size_bytes' ? Math.min(value, storageMaxBytes) : value
+                        }
+                      />
+                    </label>
+                  ) : (
+                    <>
+                      <legend>{label}</legend>
+                      {formats.map((mime) => (
+                        <label key={mime}>
+                          <input
+                            type="checkbox"
+                            name="mime"
+                            value={mime}
+                            defaultChecked={value.includes(mime)}
+                          />{' '}
+                          {mime}
+                        </label>
+                      ))}
+                    </>
+                  )}
+                  {canWrite && (
+                    <>
+                      <label>
+                        Основание
+                        <input name="reason" required minLength={10} maxLength={1000} />
+                      </label>
+                      <button>Сохранить</button>
+                    </>
+                  )}
+                </fieldset>
+              </ActionForm>
+            </ActionMenu>
+          )}
+        </div>
       );
     };
     return (
@@ -800,58 +860,71 @@ function Special({ section, canWrite }: { section: Section; canWrite: boolean })
             ['system_email', 'Системная почта', systemEmail],
           ] as const
         ).map(([key, label, setting]) => (
-          <form
-            key={key + ':' + setting.revision}
-            onSubmit={(event) => {
-              event.preventDefault();
-              const fields = new FormData(event.currentTarget);
-              void save(
-                '/admin/settings/general/' + key,
-                'PATCH',
-                {
-                  value: fields.get('email') || null,
-                  revision: setting.revision,
-                  reason: fields.get('reason'),
-                },
-                'Адрес сохранён.',
-              );
-            }}
-          >
-            <fieldset disabled={!canWrite || busy}>
-              <label>
-                {label}
-                {key === 'system_email' ? (
-                  <select name="email" defaultValue={setting.value ?? ''}>
-                    <option value="">По умолчанию ({defaultSender})</option>
-                    {senderOptions.map((sender) => (
-                      <option key={sender} value={sender}>
-                        {sender}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="email"
-                    name="email"
-                    maxLength={254}
-                    defaultValue={setting.value ?? ''}
-                  />
-                )}
-              </label>
-              {canWrite && (
-                <>
-                  <label>
-                    Основание
-                    <input name="reason" required minLength={10} maxLength={1000} />
-                  </label>
-                  <button>Сохранить</button>
-                </>
-              )}
-            </fieldset>
-          </form>
+          <div className="entity-row" key={key + ':' + setting.revision}>
+            <div className="entity-row-main">
+              <h3>{label}</h3>
+              <p>{String(setting.value || 'Не указана')}</p>
+            </div>
+            {canWrite && (
+              <ActionMenu label={'Настройка ' + label}>
+                <ActionForm
+                  title={'Изменить: ' + label}
+                  validateFields
+                  key={key + ':' + setting.revision}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const fields = new FormData(event.currentTarget);
+                    void save(
+                      '/admin/settings/general/' + key,
+                      'PATCH',
+                      {
+                        value: fields.get('email') || null,
+                        revision: setting.revision,
+                        reason: fields.get('reason'),
+                      },
+                      'Адрес сохранён.',
+                    );
+                  }}
+                >
+                  <fieldset disabled={!canWrite || busy}>
+                    <label>
+                      {label}
+                      {key === 'system_email' ? (
+                        <select name="email" defaultValue={setting.value ?? ''}>
+                          <option value="">По умолчанию ({defaultSender})</option>
+                          {senderOptions.map((sender) => (
+                            <option key={sender} value={sender}>
+                              {sender}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <FieldInput
+                          type="email"
+                          name="email"
+                          maxLength={254}
+                          defaultValue={setting.value ?? ''}
+                        />
+                      )}
+                    </label>
+                    {canWrite && (
+                      <>
+                        <label>
+                          Основание
+                          <FieldInput name="reason" required minLength={10} maxLength={1000} />
+                        </label>
+                        <button>Сохранить</button>
+                      </>
+                    )}
+                  </fieldset>
+                </ActionForm>
+              </ActionMenu>
+            )}
+          </div>
         ))}
         {canWrite && (
-          <form
+          <ActionForm
+            title={'Изменить логотип'}
             key={'logo:' + logoRevision}
             onSubmit={(event) => {
               event.preventDefault();
@@ -908,9 +981,10 @@ function Special({ section, canWrite }: { section: Section; canWrite: boolean })
               <button value="save">Загрузить логотип</button>
               <button value="remove">Убрать логотип</button>
             </fieldset>
-          </form>
+          </ActionForm>
         )}
-        <form
+        <ActionForm
+          title={'Название платформы'}
           key={branding.revision}
           onSubmit={(e) => {
             e.preventDefault();
@@ -938,7 +1012,7 @@ function Special({ section, canWrite }: { section: Section; canWrite: boolean })
               </>
             )}
           </fieldset>
-        </form>
+        </ActionForm>
       </>
     );
   }
@@ -956,38 +1030,54 @@ function Special({ section, canWrite }: { section: Section; canWrite: boolean })
           <Table items={templates.data.items} keys={['name', 'active']} />
         ) : (
           [{ id: undefined, name: '', active: true } as Row, ...templates.data.items].map((row) => (
-            <form
-              key={String(row.id ?? 'new') + ':' + String(row.revision ?? revision)}
-              onSubmit={(e) => {
-                e.preventDefault();
-                const f = new FormData(e.currentTarget);
-                void save(
-                  '/admin/category-templates' + (row.id ? '/' + row.id : ''),
-                  row.id ? 'PATCH' : 'POST',
-                  {
-                    name: f.get('name'),
-                    active: f.get('active') === 'on',
-                    reason: f.get('reason'),
-                    ...(row.id ? { revision: row.revision } : {}),
-                  },
-                  'Шаблон сохранён.',
-                );
-              }}
-            >
-              <label>
-                Название шаблона
-                <input name="name" required maxLength={120} defaultValue={String(row.name ?? '')} />
-              </label>
-              <label>
-                <input name="active" type="checkbox" defaultChecked={!!row.active} />
-                Применять к новым организациям
-              </label>
-              <label>
-                Основание
-                <input name="reason" required minLength={10} maxLength={1000} />
-              </label>
-              <button disabled={busy}>{row.id ? 'Сохранить шаблон' : 'Добавить шаблон'}</button>
-            </form>
+            <div className="entity-row" key={String(row.id ?? 'new')}>
+              <div className="entity-row-main">
+                <h3>{String(row.name || 'Новый шаблон')}</h3>
+                {row.id ? <p>{row.active ? 'Активен' : 'Отключён'}</p> : null}
+              </div>
+              <ActionMenu
+                label={row.id ? 'Действия с шаблоном ' + String(row.name) : 'Создание шаблона'}
+              >
+                <ActionForm
+                  title={row.id ? 'Изменить шаблон' : 'Создать шаблон'}
+                  key={String(row.id ?? 'new') + ':' + String(row.revision ?? revision)}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const f = new FormData(e.currentTarget);
+                    void save(
+                      '/admin/category-templates' + (row.id ? '/' + row.id : ''),
+                      row.id ? 'PATCH' : 'POST',
+                      {
+                        name: f.get('name'),
+                        active: f.get('active') === 'on',
+                        reason: f.get('reason'),
+                        ...(row.id ? { revision: row.revision } : {}),
+                      },
+                      'Шаблон сохранён.',
+                    );
+                  }}
+                >
+                  <label>
+                    Название шаблона
+                    <input
+                      name="name"
+                      required
+                      maxLength={120}
+                      defaultValue={String(row.name ?? '')}
+                    />
+                  </label>
+                  <label>
+                    <input name="active" type="checkbox" defaultChecked={!!row.active} />
+                    Применять к новым организациям
+                  </label>
+                  <label>
+                    Основание
+                    <input name="reason" required minLength={10} maxLength={1000} />
+                  </label>
+                  <button disabled={busy}>{row.id ? 'Сохранить шаблон' : 'Добавить шаблон'}</button>
+                </ActionForm>
+              </ActionMenu>
+            </div>
           ))
         )}
       </>
@@ -1052,7 +1142,7 @@ function Directory({ section, canWrite }: { section: Section; canWrite: boolean 
       {section === 'support' && <Special section={section} canWrite={canWrite} />}
       {section === 'finance' && (
         <p className="notice">
-          Рабочая платёжная интеграция отключена. Тестовые операции отмечены как DEMO.
+          Рабочая платёжная интеграция отключена. Локальные операции не приводят к списанию денег.
         </p>
       )}
       <form
@@ -1259,7 +1349,9 @@ export function AdminPage() {
       <nav className="admin-nav" aria-label="Разделы административной панели">
         {sections
           .filter(([key]) =>
-            key === 'support-requests' ? support : admin || !['finance', 'exports'].includes(key),
+            key === 'support-requests'
+              ? support
+              : admin || !['finance', 'exports', 'diagnostics'].includes(key),
           )
           .map(([key, name]) => {
             const to =
@@ -1279,7 +1371,7 @@ export function AdminPage() {
       </nav>
       {user?.readOnly && <p className="notice">Аккаунт доступен только для чтения.</p>}
       {!section ||
-      (!admin && ['finance', 'exports'].includes(section[0])) ||
+      (!admin && ['finance', 'exports', 'diagnostics'].includes(section[0])) ||
       (!support && section[0] === 'support-requests') ? (
         <p role="alert">Раздел недоступен.</p>
       ) : section[0] === 'exports' ? (

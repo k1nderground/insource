@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { registrationAcceptanceSchema } from './registration.js';
 import { emailSchema, passwordSchema, tokenSchema } from './identity.js';
 export const organizationPatchSchema = z
   .object({ name: z.string().trim().min(1).max(190) })
@@ -37,7 +38,9 @@ export const categoryAssignmentSchema = z
       v.recommendedIds.every((id) => v.categoryIds.includes(id)),
   );
 export const employeeStateSchema = z.object({ active: z.boolean() }).strict();
-export const employeeClaimSchema = z.object({ token: tokenSchema, email: emailSchema }).strict();
+export const employeeClaimSchema = z
+  .object({ token: tokenSchema, email: emailSchema, legalAcceptance: registrationAcceptanceSchema })
+  .strict();
 export const organizationCodeSchema = z.object({ code: tokenSchema }).strict();
 export const clientRegistrationSchema = organizationCodeSchema
   .extend({
@@ -46,6 +49,7 @@ export const clientRegistrationSchema = organizationCodeSchema
     firstName: z.string().trim().min(1).max(100),
     lastName: z.string().trim().min(1).max(100),
     companyName: z.string().trim().min(1).max(190),
+    legalAcceptance: registrationAcceptanceSchema,
     phone: z.string().trim().max(32).optional(),
   })
   .strict();

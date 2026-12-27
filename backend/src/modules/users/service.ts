@@ -65,6 +65,21 @@ export class UsersService {
       permissions: rolePermissions[user.role],
     };
   }
+  async avatar(id: string) {
+    const [rows] = await this.db.pool.execute<(RowDataPacket & { jpeg: Buffer })[]>(
+      'SELECT jpeg FROM user_avatars WHERE user_id = ?',
+      [id],
+    );
+    return rows[0]?.jpeg ?? null;
+  }
+  async setAvatar(id: string, jpeg: Buffer | null, tx: PoolConnection) {
+    if (jpeg)
+      await tx.execute(
+        'INSERT INTO user_avatars (user_id, jpeg) VALUES (?, ?) ON DUPLICATE KEY UPDATE jpeg = ?',
+        [id, jpeg, jpeg],
+      );
+    else await tx.execute('DELETE FROM user_avatars WHERE user_id = ?', [id]);
+  }
   updateProfile = this.repository.updateProfile.bind(this.repository);
   security = this.repository.security.bind(this.repository);
   markLogin = this.repository.markLogin.bind(this.repository);

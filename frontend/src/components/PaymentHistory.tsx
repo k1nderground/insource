@@ -4,6 +4,7 @@ import { api, errorMessage } from '../api/client';
 type PaymentRow = {
   id: string;
   purpose: string;
+  provider?: string;
   amount: string;
   currency: string;
   status: string;
@@ -53,6 +54,7 @@ export function PaymentHistory({ organization }: { organization: string }) {
               {new Date(payment.createdAt).toLocaleDateString()} ·{' '}
               {purposes[payment.purpose] ?? payment.purpose} · {payment.amount} {payment.currency} ·{' '}
               {statuses[payment.status] ?? payment.status}
+              {payment.provider === 'local-simulation' ? ' · Имитация, без списаний' : ''}
             </li>
           ))}
         </ul>

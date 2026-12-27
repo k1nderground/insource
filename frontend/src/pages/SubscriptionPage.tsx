@@ -1,3 +1,4 @@
+import { ActionForm } from '../components/Ui';
 import { PaymentHistory } from '../components/PaymentHistory';
 import { usePaymentDemo } from './CheckoutPage';
 import { billingStatusLabels, capabilityLabels } from '@insource/shared';
@@ -119,7 +120,8 @@ export function SubscriptionPage({ platform = false }: { platform?: boolean }) {
             </p>
           )}
           {!platform && (
-            <form
+            <ActionForm
+              title="Запросить смену тарифа"
               onSubmit={(e) => {
                 e.preventDefault();
                 void action('/change', { versionId: version });
@@ -154,12 +156,13 @@ export function SubscriptionPage({ platform = false }: { platform?: boolean }) {
                   Отменить запрос
                 </button>
               )}
-            </form>
+            </ActionForm>
           )}
           {canAdmin && (
             <>
               <h2>Корректировка срока</h2>
-              <form
+              <ActionForm
+                title="Административное продление"
                 onInput={() => {
                   adjustmentKey.current = undefined;
                 }}
@@ -199,9 +202,10 @@ export function SubscriptionPage({ platform = false }: { platform?: boolean }) {
                   <input name="reason" minLength={10} maxLength={1000} required />
                 </label>
                 <button disabled={busy || !data.current}>Сохранить корректировку</button>
-              </form>
+              </ActionForm>
               <h2>Временная возможность</h2>
-              <form
+              <ActionForm
+                title="Временный доступ"
                 onSubmit={(e) => {
                   e.preventDefault();
                   const f = new FormData(e.currentTarget),
@@ -242,7 +246,7 @@ export function SubscriptionPage({ platform = false }: { platform?: boolean }) {
                   <input name="reason" minLength={10} maxLength={1000} required />
                 </label>
                 <button disabled={busy}>Предоставить временно</button>
-              </form>
+              </ActionForm>
             </>
           )}
           <h2>Временные возможности</h2>
@@ -257,7 +261,8 @@ export function SubscriptionPage({ platform = false }: { platform?: boolean }) {
                 {new Date(c.startsAt).toLocaleString()} — {new Date(c.endsAt).toLocaleString()}
               </p>
               {canAdmin && ['ACTIVE', 'SCHEDULED'].includes(c.status) && (
-                <form
+                <ActionForm
+                  title="Изменить временный доступ"
                   onSubmit={(e) => {
                     e.preventDefault();
                     const f = new FormData(e.currentTarget);
@@ -294,7 +299,7 @@ export function SubscriptionPage({ platform = false }: { platform?: boolean }) {
                     <input name="reason" minLength={10} required />
                   </label>
                   <button disabled={busy}>Применить</button>
-                </form>
+                </ActionForm>
               )}
             </article>
           ))}

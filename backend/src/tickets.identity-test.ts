@@ -1,5 +1,5 @@
 import { testSubscription } from '../../scripts/test-billing-fixtures.mjs';
-import { beforeAll, afterAll, it, expect, vi } from 'vitest';
+import { beforeAll, beforeEach, afterAll, describe, it, expect, vi } from 'vitest';
 import { loadEnvFile } from 'node:process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -244,6 +244,55 @@ it('creates an organization ticket and a visible immutable CREATED history snaps
   });
   expect(published.some((e) => e.ticketId === t.id && e.event === 'CREATED')).toBe(true);
 });
+it('keeps uploaded description images private until acceptance and copies them on client transfer', async () => {
+  const request = async (data: Buffer) => {
+    const csrf = await client.browser.request('GET', '/auth/csrf');
+    const boundary = 'fixture' + randomUUID();
+    const ticket = {
+      title: 'Image fixture',
+      description: 'Screenshot for the subscriber',
+      ticketType: 'COMMON',
+      priority: 'NORMAL',
+    };
+    const prefix = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n${JSON.stringify(ticket)}\r\n--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="screen.png"\r\nContent-Type: image/png\r\n\r\n`,
+    );
+    return app.inject({
+      method: 'POST',
+      url: '/api/v1/tickets/',
+      remoteAddress: client.browser.address,
+      cookies: client.browser.cookies,
+      headers: {
+        origin: config.CORS_ORIGINS[0]!,
+        'x-csrf-token': csrf.json().csrfToken,
+        'content-type': 'multipart/form-data; boundary=' + boundary,
+      },
+      payload: Buffer.concat([prefix, data, Buffer.from(`\r\n--${boundary}--\r\n`)]),
+    });
+  };
+  const invalid = await request(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
+  expect(invalid.statusCode, invalid.body).toBe(415);
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRuoAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const r = await request(png);
+  expect(r.statusCode, r.body).toBe(201);
+  const ticket = r.json().ticket as TicketView;
+  const image = (who: User, target: TicketView, org?: Org) =>
+    who.browser.request('GET', path(target, org, '/description-image'));
+  expect((await image(client, ticket)).rawPayload).toEqual(png);
+  expect((await image(employee, ticket, a)).statusCode).toBe(204);
+  expect((await image(stranger, ticket)).statusCode).toBe(404);
+  const owned = await action(employee, ticket, 'accept', a);
+  expect((await image(employee, owned, a)).rawPayload).toEqual(png);
+  const moved = await action(client, owned, 'move', undefined, {
+    targetOrganizationId: b.publicId,
+  });
+  expect((await image(client, moved)).rawPayload).toEqual(png);
+  expect((await image(employee, moved, a)).statusCode).toBe(404);
+});
+
 it('rejects invalid creation data, foreign categories and protected fields', async () => {
   for (const body of [
     { title: '' },
@@ -960,4 +1009,110 @@ it('client connection synchronization also works in background composition witho
   const context = await auth.authenticate(client.browser.cookies[config.AUTH_COOKIE_NAME]);
   expect((await background.clients.connect(context, code.json().code)).status).toBe('CONNECTED');
   expect((await read(staff, waiting, org)).id).toBe(waiting.id);
+});
+
+describe('ticket statistics with a private fixture organization', () => {
+  let statsOrg: Org;
+  let statsEmployee: User, statsSecond: User, statsClient: User;
+  let statsEmployeeSeat: string, statsSecondSeat: string;
+  let statisticsClosed: TicketView;
+
+  beforeEach(async () => {
+    statsOrg = await organization();
+    statsEmployee = await user('ORG_EMPLOYEE');
+    statsSecond = await user('ORG_EMPLOYEE');
+    statsClient = await user('CLIENT');
+    statsEmployeeSeat = await seat(statsOrg, statsEmployee);
+    statsSecondSeat = await seat(statsOrg, statsSecond);
+    await connect(statsOrg, statsClient);
+    async function confirm(worker: User) {
+      const t = await create(
+        false,
+        { organizationId: statsOrg.publicId, categoryId: null },
+        statsClient,
+      );
+      const accepted = await action(worker, t, 'accept', statsOrg);
+      return action(statsClient, await action(worker, accepted, 'complete', statsOrg), 'confirm');
+    }
+    statisticsClosed = await confirm(statsEmployee);
+    await confirm(statsEmployee);
+    const previous = await confirm(statsSecond);
+    const now = new Date();
+    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 10, 12));
+    await db.pool.execute('UPDATE tickets SET closed_at=?,completed_at=? WHERE public_id=?', [
+      date,
+      date,
+      previous.id,
+    ]);
+  });
+
+  it('statistics calculates company and selected employee months only from confirmed work', async () => {
+    const result = await statsOrg.director.browser.request(
+      'GET',
+      '/tickets/statistics?organizationId=' + statsOrg.publicId,
+    );
+    expect(result.statusCode).toBe(200);
+    const data = result.json();
+    expect(data.completed).toBe(2);
+    expect(data.previousCompleted).toBe(1);
+    expect(data.leaders).toEqual([
+      { id: statsEmployeeSeat, name: expect.any(String), completed: 2 },
+    ]);
+    expect(data.laggards).toEqual([
+      { id: statsSecondSeat, name: expect.any(String), completed: 0 },
+    ]);
+    const selected = await statsOrg.director.browser.request(
+      'GET',
+      '/tickets/statistics?organizationId=' + statsOrg.publicId + '&employeeId=' + statsSecondSeat,
+    );
+    expect(selected.json()).toMatchObject({ completed: 0, previousCompleted: 1 });
+  });
+  it('statistics enforces tenant and role boundaries and only returns own aggregates to employee', async () => {
+    const path = '/tickets/statistics?organizationId=' + statsOrg.publicId;
+    const own = await statsEmployee.browser.request('GET', path);
+    expect(own.statusCode).toBe(200);
+    expect(own.json()).toMatchObject({
+      completed: 2,
+      peersAverage: 0,
+      employees: [],
+      leaders: [],
+      laggards: [],
+    });
+    expect((await statsSecond.browser.request('GET', path)).json().peersAverage).toBe(2);
+    expect(
+      (await statsEmployee.browser.request('GET', path + '&employeeId=' + statsSecondSeat))
+        .statusCode,
+    ).toBe(403);
+    expect([403, 404]).toContain((await other.browser.request('GET', path)).statusCode);
+    expect(
+      (await statsOrg.director.browser.request('GET', path + '&employeeId=' + foreignSeat))
+        .statusCode,
+    ).toBe(404);
+    for (const u of [statsClient, support, admin])
+      expect((await u.browser.request('GET', path)).statusCode).toBe(403);
+    await db.pool.execute("UPDATE users SET status='BLOCKED' WHERE id=?", [statsEmployee.id]);
+    try {
+      expect((await statsEmployee.browser.request('GET', path)).statusCode).toBe(200);
+    } finally {
+      await db.pool.execute("UPDATE users SET status='ACTIVE' WHERE id=?", [statsEmployee.id]);
+    }
+  });
+  it('statistics excludes reopened and archive-closed work and inactive peers', async () => {
+    await action(statsClient, statisticsClosed, 'reopen');
+    await db.pool.execute(
+      "UPDATE tickets SET closed_reason='ORGANIZATION_ARCHIVED' WHERE organization_id=? AND status='CLOSED' AND closed_at>=DATE_FORMAT(UTC_TIMESTAMP(),'%Y-%m-01')",
+      [statsOrg.id],
+    );
+    await db.pool.execute(
+      "UPDATE organization_employees SET employee_status='DEACTIVATED' WHERE id=? AND organization_id=?",
+      [statsSecondSeat, statsOrg.id],
+    );
+    const path = '/tickets/statistics?organizationId=' + statsOrg.publicId;
+    const own = (await statsEmployee.browser.request('GET', path)).json();
+    expect(own.completed).toBe(0);
+    expect(own.peersAverage).toBeNull();
+    const company = (await statsOrg.director.browser.request('GET', path)).json();
+    expect(company.leaders).toEqual([]);
+    expect(company.laggards).toEqual([]);
+  });
 });

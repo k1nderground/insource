@@ -1,3 +1,4 @@
+import { ActionMenu } from '../components/Ui';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { NotificationPage } from '@insource/shared';
@@ -112,7 +113,7 @@ export function NotificationsPage() {
                     Открыть связанный объект
                   </Link>
                 )}
-                <div>
+                <ActionMenu label="Действия с уведомлением">
                   <button
                     disabled={busy || data.readOnly || n.isRead}
                     onClick={() => void action('read', n.id)}
@@ -125,7 +126,7 @@ export function NotificationsPage() {
                   >
                     Удалить
                   </button>
-                </div>
+                </ActionMenu>
               </article>
             ))}
           </div>

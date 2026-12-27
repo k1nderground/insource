@@ -48,6 +48,24 @@ export type TicketListScope =
   | { organizationId: string; eligibleCommonIds: string[] }
   | { platform: true };
 export class TicketRepository {
+  async statistics(organizationId: string, since: Date, now: Date, tx: PoolConnection) {
+    const [closed] = await tx.execute<RowDataPacket[]>(
+      `SELECT current_assignee_user_id userId,closed_at at FROM tickets
+       WHERE organization_id=? AND status='CLOSED' AND completed_at IS NOT NULL
+       AND closed_reason IN ('CLIENT_CONFIRMED','DIRECTOR_CLOSED')
+       AND current_assignee_user_id IS NOT NULL AND closed_at>=? AND closed_at<=?`,
+      [organizationId, since, now],
+    );
+    const [progress] = await tx.execute<RowDataPacket[]>(
+      `SELECT current_assignee_user_id userId,COUNT(*) count FROM tickets
+       WHERE organization_id=? AND status='IN_PROGRESS' GROUP BY current_assignee_user_id`,
+      [organizationId],
+    );
+    return {
+      closed: closed.map((row) => ({ userId: String(row.userId), at: row.at as Date })),
+      progress,
+    };
+  }
   async lock(publicId: string, tx: PoolConnection) {
     const [r] = await tx.execute<TicketRow[]>(
       'SELECT * FROM tickets WHERE public_id=? FOR UPDATE',

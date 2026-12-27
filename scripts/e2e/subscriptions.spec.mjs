@@ -55,9 +55,10 @@ test('real browser: tariff publishing, immutable subscription conditions, direct
   try {
     await login(page, fixture.adminEmail);
     await page.goto(fixture.base + '/billing/admin');
-    const form = page.locator('form').first(),
+    await page.getByRole('link', { name: 'Создать тариф', exact: true }).click();
+    const form = page.locator('.editor-screen form'),
       name = 'UI <img src=x onerror="window.__billingXss=1"> ' + randomUUID().slice(0, 8);
-    await form.getByLabel('Код', { exact: true }).fill('ui-' + randomUUID());
+    await expect(form.locator('input[name=code]')).toHaveCount(0);
     await form.getByLabel('Название', { exact: true }).fill(name);
     await form.getByLabel('Стоимость RUB', { exact: true }).fill('55.55');
     await form.getByLabel('Лимит сотрудников', { exact: true }).fill('3');
@@ -73,16 +74,21 @@ test('real browser: tariff publishing, immutable subscription conditions, direct
       .filter({ has: page.getByRole('heading', { name, exact: true }) })
       .first();
     await expect(card).toBeVisible();
-    await card.getByRole('combobox', { name: 'Состояние', exact: true }).selectOption('PUBLISHED');
-    await card
+    await card.getByRole('button', { name: /Действия с тарифом/ }).click();
+    await page.getByRole('menuitem', { name: 'Состояние тарифа', exact: true }).click();
+    const stateForm = page.getByRole('dialog', { name: 'Состояние тарифа', exact: true });
+    await stateForm
+      .getByRole('combobox', { name: 'Состояние', exact: true })
+      .selectOption('PUBLISHED');
+    await stateForm
       .getByLabel('Основание', { exact: true })
       .fill('Isolated browser catalogue publication');
     await submitMutation(
       page,
-      card.getByRole('button', { name: 'Применить состояние', exact: true }),
+      stateForm.getByRole('button', { name: 'Применить состояние', exact: true }),
       (url) => url.endsWith('/state'),
     );
-    await expect(card.getByText('PUBLISHED', { exact: true })).toBeVisible({ timeout: 65000 });
+    await expect(card.getByText('Опубликован', { exact: true })).toBeVisible({ timeout: 65000 });
     await expect(card.locator('img')).toHaveCount(0);
     expect(await page.evaluate(() => window.__billingXss)).toBeUndefined();
     await catalog.goto(fixture.base + '/tariffs');
@@ -124,6 +130,7 @@ test('real browser: tariff publishing, immutable subscription conditions, direct
     await expect(director.getByText(/отсчёт приостановлен/).first()).toBeVisible({
       timeout: 65000,
     });
+    await director.getByRole('button', { name: 'Запросить смену тарифа', exact: true }).click();
     await director
       .getByRole('combobox', { name: 'Новый тариф', exact: true })
       .selectOption(fixture.yearVersionId);
@@ -134,6 +141,7 @@ test('real browser: tariff publishing, immutable subscription conditions, direct
     );
     await expect(director.getByText(/ожидает подтверждения оплаты/)).toBeVisible();
     await expect(director.locator('article.billing-card').getByText(/123\.45 RUB/)).toBeVisible();
+    await director.getByRole('button', { name: 'Запросить смену тарифа', exact: true }).click();
     await submit(
       director,
       director.getByRole('button', { name: 'Отменить запрос', exact: true }),

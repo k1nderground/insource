@@ -15,6 +15,12 @@ import { UsersService } from './modules/users/index.js';
 import { createOrganizationRuntime } from './organization-runtime.js';
 import { buildApp } from './app.js';
 import { MailService } from './mail/service.js';
+const legalAcceptance = {
+  version: '1.0',
+  personalDataConsent: true,
+  termsAccepted: true,
+  privacyAcknowledged: true,
+};
 if (!process.env.IDENTITY_TEST_ENV) throw new Error('Dedicated IDENTITY_TEST_ENV required');
 loadEnvFile(process.env.IDENTITY_TEST_ENV);
 const config = parseConfig(process.env);
@@ -265,10 +271,12 @@ it('claims a seat once, sends activation and grants membership only after email 
   const token = new URL(invite.json().url).hash.slice(7),
     email = `employee-${randomUUID()}@identity.test`;
   expect(
-    (await new Browser().request('POST', '/employees/claim', { token, email })).statusCode,
+    (await new Browser().request('POST', '/employees/claim', { token, email, legalAcceptance }))
+      .statusCode,
   ).toBe(202);
   expect(
-    (await new Browser().request('POST', '/employees/claim', { token, email })).statusCode,
+    (await new Browser().request('POST', '/employees/claim', { token, email, legalAcceptance }))
+      .statusCode,
   ).toBe(400);
   expect(
     (await new Browser().request('POST', '/auth/login', { email, password: PASSWORD })).statusCode,
@@ -297,6 +305,7 @@ it('link rotation invalidates earlier seat invitation', async () => {
   expect(
     (
       await new Browser().request('POST', '/employees/claim', {
+        legalAcceptance,
         token: new URL(first.json().url).hash.slice(7),
         email: `no-${randomUUID()}@identity.test`,
       })
@@ -340,6 +349,7 @@ it('requires valid code and prevents role injection during public registration',
     lastName: 'Client',
     companyName: 'Company',
     code: 'x'.repeat(43),
+    legalAcceptance,
   };
   expect((await new Browser().request('POST', '/clients/register', input)).statusCode).toBe(400);
   expect(
@@ -353,6 +363,7 @@ it('registers a client with verification; approval is required before tenant acc
   expect(
     (
       await new Browser().request('POST', '/clients/register', {
+        legalAcceptance,
         email,
         password: PASSWORD,
         firstName: 'New',
@@ -362,6 +373,14 @@ it('registers a client with verification; approval is required before tenant acc
       })
     ).statusCode,
   ).toBe(202);
+  const [[saved]] = await db.pool.execute<RowDataPacket[]>(
+    'SELECT registration_legal_version, registration_legal_accepted_at FROM users WHERE email_normalized=?',
+    [email],
+  );
+  expect(saved).toMatchObject({
+    registration_legal_version: '1.0',
+    registration_legal_accepted_at: expect.any(Date),
+  });
   await auth.consumeVerification(await link(email));
   const browser = await new Browser().login(email);
   expect((await browser.request('GET', `/organizations/${a.id}`)).statusCode).toBe(404);
@@ -434,10 +453,12 @@ it('concurrent claim creates exactly one account for the same seat', async () =>
     token = new URL(invite.json().url).hash.slice(7);
   const results = await Promise.all([
     new Browser().request('POST', '/employees/claim', {
+      legalAcceptance,
       token,
       email: `claim-${randomUUID()}@identity.test`,
     }),
     new Browser().request('POST', '/employees/claim', {
+      legalAcceptance,
       token,
       email: `claim-${randomUUID()}@identity.test`,
     }),
@@ -482,6 +503,7 @@ it('rejects an expired employee seat link without creating a user', async () => 
   expect(
     (
       await new Browser().request('POST', '/employees/claim', {
+        legalAcceptance,
         token,
         email: `expired-${randomUUID()}@identity.test`,
       })
@@ -494,6 +516,7 @@ it('permits reactivation while replacement is still a free place under stage 7 a
     invite = await org.browser.request('POST', `/employees/${org.id}/${seat.id}/invitation`),
     email = `capacity-${randomUUID()}@identity.test`;
   await new Browser().request('POST', '/employees/claim', {
+    legalAcceptance,
     token: new URL(invite.json().url).hash.slice(7),
     email,
   });
@@ -516,6 +539,7 @@ it('does not duplicate an existing client account through public registration', 
   expect(
     (
       await new Browser().request('POST', '/clients/register', {
+        legalAcceptance,
         email,
         password: PASSWORD,
         firstName: 'New',

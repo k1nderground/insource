@@ -1,5 +1,10 @@
+import { FieldInput, FieldPhone, ValidatedForm } from '../components/FormValidation';
+import {
+  RegistrationAcceptance,
+  readRegistrationAcceptance,
+} from '../components/RegistrationAcceptance';
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
 import type { TariffView } from '@insource/shared';
 import { api, errorMessage } from '../api/client';
@@ -14,16 +19,21 @@ type CheckoutQuote = {
 };
 type CheckoutState = CheckoutQuote & { qr: string | null };
 
-export function usePaymentDemo() {
-  const [enabled, setEnabled] = useState(false);
+export function usePaymentMode() {
+  const [mode, setMode] = useState<'disabled' | 'demo' | 'simulation'>('disabled');
   useEffect(() => {
     const controller = new AbortController();
     void api<{ mode: string }>('/payments/availability', { signal: controller.signal })
-      .then((response) => setEnabled(response.mode === 'demo'))
-      .catch(() => undefined);
+      .then((r) =>
+        setMode(r.mode === 'simulation' ? 'simulation' : r.mode === 'demo' ? 'demo' : 'disabled'),
+      )
+      .catch(() => {});
     return () => controller.abort();
   }, []);
-  return enabled;
+  return mode;
+}
+export function usePaymentDemo() {
+  return usePaymentMode() !== 'disabled';
 }
 
 export function CheckoutPage() {
@@ -46,7 +56,8 @@ export function CheckoutPage() {
         window.location.pathname + window.location.search,
       );
   }, [proof]);
-  const demo = usePaymentDemo();
+  const mode = usePaymentMode(),
+    demo = mode !== 'disabled';
   const [tariff, setTariff] = useState<TariffView>();
   const [state, setState] = useState<CheckoutState>();
   const [error, setError] = useState('');
@@ -79,6 +90,47 @@ export function CheckoutPage() {
     return () => controller.abort();
   }, [tariffId, demo, proof]);
 
+  useEffect(() => {
+    if (
+      !state ||
+      !demo ||
+      state.applicationStatus === 'APPLIED' ||
+      ['FAILED', 'CANCELLED'].includes(state.status || '')
+    )
+      return;
+    let alive = true,
+      pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const next = proof
+          ? await api<CheckoutQuote>('/payments/guest/status', { method: 'POST', body: proof })
+          : org
+            ? await api<CheckoutState>(
+                `/payments/organizations/${encodeURIComponent(org)}/orders/${state.id}/start`,
+                { method: 'POST' },
+              )
+            : undefined;
+        if (alive && next) {
+          setQuote(next);
+          setState((old) =>
+            old ? { ...old, ...next, qr: next.status === 'SUCCEEDED' ? null : old.qr } : old,
+          );
+        }
+      } catch (e) {
+        if (alive) setError(errorMessage(e));
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = setInterval(() => void refresh(), 3000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [state, demo, proof, org]);
+
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -110,16 +162,53 @@ export function CheckoutPage() {
     }
   }
   const current = state ?? quote;
+  if (current?.applicationStatus === 'APPLIED')
+    return (
+      <WorkspaceLayout sidebar={false} variant="form" title="Оформление завершено">
+        <p>
+          {mode === 'simulation'
+            ? 'Имитация оплаты подтверждена. Деньги не списывались.'
+            : 'Оплата подтверждена.'}
+        </p>
+        {org ? (
+          <>
+            <p>Подписка обновлена.</p>
+            <Link className="workspace-button" to={'/organizations/' + org + '/subscription'}>
+              Перейти к подписке
+            </Link>
+          </>
+        ) : (
+          <>
+            <p>
+              Организация создана. На почту отправлена ссылка для активации аккаунта директора и
+              установки пароля.
+            </p>
+            <Link className="workspace-button" to="/login">
+              Перейти ко входу
+            </Link>
+          </>
+        )}
+      </WorkspaceLayout>
+    );
   return (
-    <WorkspaceLayout variant="form" title="Оплата подписки">
-      {!demo && <p role="status">Оплата в этом окружении недоступна.</p>}
-      {demo && <p className="muted">Тестовый режим Т-Банка</p>}
+    <WorkspaceLayout variant="form" sidebar={false} title="Оформление тарифа">
+      {!demo && (
+        <p role="status">
+          Оформление подписки станет доступно после подключения платёжного сервиса.
+        </p>
+      )}
+      {mode === 'simulation' ? (
+        <p className="simulation-note">Имитация оплаты. Деньги не списываются.</p>
+      ) : (
+        demo && <p className="muted">Режим проверки Т-Банка</p>
+      )}
       {error && <p role="alert">{error}</p>}
-      {demo && tariff && !sentTo && (
-        <form
+      {tariff && !sentTo && (
+        <ValidatedForm
           onSubmit={(event) => {
             event.preventDefault();
             const fields = new FormData(event.currentTarget);
+            const inn = String(fields.get('inn') ?? '').trim();
             key.current ??= crypto.randomUUID();
             void run(async () => {
               await api('/payments/provision', {
@@ -128,6 +217,8 @@ export function CheckoutPage() {
                   tariffId,
                   operationId: key.current,
                   name: fields.get('name'),
+                  inn,
+                  legalAcceptance: readRegistrationAcceptance(fields),
                   email: fields.get('email'),
                   seats: Number(fields.get('seats')),
                   phone: fields.get('phone') || undefined,
@@ -142,19 +233,31 @@ export function CheckoutPage() {
           </p>
           <label>
             Название организации
-            <input name="name" maxLength={190} required />
+            <FieldInput name="name" maxLength={190} required />
           </label>
           <label>
+            ИНН организации или ИП
+            <FieldInput
+              name="inn"
+              inputMode="numeric"
+              data-validate="inn"
+              maxLength={12}
+              required
+              aria-describedby="checkout-inn-hint"
+            />
+          </label>
+          <p id="checkout-inn-hint">10 цифр для организации или 12 цифр для ИП.</p>
+          <label>
             Email директора
-            <input type="email" name="email" maxLength={254} required />
+            <FieldInput type="email" name="email" maxLength={254} required />
           </label>
           <label>
             Телефон (необязательно)
-            <input type="tel" name="phone" maxLength={32} />
+            <FieldPhone name="phone" maxLength={32} />
           </label>
           <label>
             Количество сотрудников
-            <input
+            <FieldInput
               type="number"
               name="seats"
               min={0}
@@ -163,8 +266,9 @@ export function CheckoutPage() {
               required
             />
           </label>
-          <button disabled={busy}>Отправить ссылку подтверждения</button>
-        </form>
+          <RegistrationAcceptance />
+          <button disabled={busy || !demo}>Отправить ссылку подтверждения</button>
+        </ValidatedForm>
       )}
       {sentTo && (
         <>
@@ -203,7 +307,9 @@ export function CheckoutPage() {
                 ? 'Оплата подтверждена, подписка оформлена.'
                 : current.applicationStatus === 'REVIEW'
                   ? 'Оплата подтверждена. Оформление проверяет администратор.'
-                  : 'Банк подтвердил оплату. Оформляем подписку.'}
+                  : mode === 'simulation'
+                    ? 'Имитация оплаты подтверждена. Оформляем подписку.'
+                    : 'Банк подтвердил оплату. Оформляем подписку.'}
             </p>
           )}
           {current?.applicationStatus !== 'APPLIED' && (
@@ -219,16 +325,26 @@ export function CheckoutPage() {
           )}
           {state?.qr && (
             <>
-              <p>Отсканируйте QR-код в банковском приложении.</p>
+              <p>
+                {mode === 'simulation'
+                  ? 'Отсканируйте QR-код камерой телефона. Откроется страница имитации оплаты.'
+                  : 'Отсканируйте QR-код в банковском приложении.'}
+              </p>
               <QRCodeCanvas
                 value={state.qr}
                 size={192}
                 marginSize={4}
-                title="QR-код для оплаты через СБП"
+                title={
+                  mode === 'simulation'
+                    ? 'QR-код для имитации оплаты'
+                    : 'QR-код для оплаты через СБП'
+                }
               />
               <p>
-                <a href={state.qr} rel="noreferrer">
-                  Открыть оплату через СБП
+                <a href={state.qr} target="_blank" rel="noreferrer">
+                  {mode === 'simulation'
+                    ? 'Открыть страницу имитации оплаты'
+                    : 'Открыть оплату через СБП'}
                 </a>
               </p>
             </>

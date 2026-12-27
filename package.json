@@ -60,5 +60,9 @@
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.48.0",
     "vitest": "5.1.1"
+  },
+  "overrides": {
+    "ws": "^8.23.0",
+    "cross-spawn": "^7.1.0"
   }
 }

@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ticketPriorities, ticketPriorityLabels } from '@insource/shared';
-import type { CategoryView, OrganizationView, TicketView } from '@insource/shared';
+import type { OrganizationView, TicketView } from '@insource/shared';
 import { useAuth } from '../features/auth/AuthProvider';
 import { api, errorMessage } from '../api/client';
+import { WorkspaceIcon } from '../components/Icons';
 import { WorkspaceLayout } from '../components/WorkspaceLayout';
 export function TicketCreatePage() {
   const { user } = useAuth(),
@@ -12,7 +13,7 @@ export function TicketCreatePage() {
   const [organizations, setOrganizations] = useState<OrganizationView[]>([]),
     [organizationId, setOrganizationId] = useState(''),
     [common, setCommon] = useState(false),
-    [categories, setCategories] = useState<CategoryView[]>([]),
+    [image, setImage] = useState<File>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   useEffect(() => {
@@ -29,38 +30,33 @@ export function TicketCreatePage() {
       active = false;
     };
   }, []);
-  useEffect(() => {
-    if (!organizationId || common) return;
-    let active = true;
-    api<{ categories: CategoryView[] }>(`/categories/${organizationId}`)
-      .then((r) => {
-        if (active) setCategories(r.categories);
-      })
-      .catch((e) => {
-        if (active) setError(errorMessage(e));
-      });
-    return () => {
-      active = false;
-    };
-  }, [organizationId, common]);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     setBusy(true);
     setError('');
     try {
+      const data = {
+        title: String(f.get('title')),
+        description: String(f.get('description')),
+        ticketType: common ? 'COMMON' : 'ORGANIZATION',
+        ...(common ? {} : { organizationId }),
+        priority: String(f.get('priority')),
+        desiredDeadline: f.get('deadline')
+          ? new Date(String(f.get('deadline'))).toISOString()
+          : null,
+      };
+      let body: typeof data | FormData = data;
+      if (image) {
+        const multipart = new FormData();
+        multipart.set('ticket', JSON.stringify(data));
+        multipart.set('image', image);
+        body = multipart;
+      }
       const result = await api<{ ticket: TicketView }>('/tickets/', {
         method: 'POST',
-        body: {
-          title: String(f.get('title')),
-          description: String(f.get('description')),
-          ticketType: common ? 'COMMON' : 'ORGANIZATION',
-          ...(common ? {} : { organizationId, categoryId: String(f.get('categoryId')) || null }),
-          priority: String(f.get('priority')),
-          desiredDeadline: f.get('deadline')
-            ? new Date(String(f.get('deadline'))).toISOString()
-            : null,
-        },
+        body,
+        signal: AbortSignal.timeout(60000),
       });
       navigate(`/tickets/${result.ticket.id}`);
     } catch (e) {
@@ -84,6 +80,46 @@ export function TicketCreatePage() {
               Описание
               <textarea name="description" required maxLength={20000} rows={6} />
             </label>
+            <div className="workspace-actions">
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Прикрепить изображение"
+                onClick={(event) => {
+                  event.currentTarget.parentElement?.querySelector('input')?.click();
+                }}
+              >
+                <WorkspaceIcon name="paperclip" />
+              </button>
+              <input
+                type="file"
+                hidden
+                accept="image/png,image/jpeg,image/webp"
+                aria-label="Изображение к описанию"
+                onChange={(event) => {
+                  const f = event.currentTarget.files?.[0];
+                  if (!f) return;
+                  event.currentTarget.value = '';
+                  if (
+                    f.size > 5 * 1024 * 1024 ||
+                    !['image/png', 'image/jpeg', 'image/webp'].includes(f.type)
+                  ) {
+                    setError('Выберите PNG, JPEG или WebP до 5 МБ.');
+                    return;
+                  }
+                  setImage(f);
+                  setError('');
+                }}
+              />
+              {image && (
+                <>
+                  <span>{image.name}</span>
+                  <button type="button" onClick={() => setImage(undefined)}>
+                    Убрать изображение
+                  </button>
+                </>
+              )}
+            </div>
             <label>
               <input
                 type="checkbox"
@@ -110,17 +146,6 @@ export function TicketCreatePage() {
                     {organizations.map((o) => (
                       <option key={o.id} value={o.id}>
                         {o.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Категория
-                  <select name="categoryId" key={organizationId}>
-                    <option value="">Без категории</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
                       </option>
                     ))}
                   </select>

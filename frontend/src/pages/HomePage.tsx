@@ -1,97 +1,57 @@
+import { lazy } from 'react';
+import { Link, Navigate } from 'react-router-dom';
+import { WorkspaceLayout } from '../components/WorkspaceLayout';
+import { TariffCatalog } from '../components/TariffCatalog';
 import { useAuth } from '../features/auth/AuthProvider';
-import { WorkspaceIcon, WorkspaceLayout } from '../components/WorkspaceLayout';
-import { Link } from 'react-router-dom';
-import { useEffect, useState } from 'react';
-import type { HealthResponse } from '@insource/shared';
-import { getHealth } from '../api/client';
-import { StatusBadge } from '../components/StatusBadge';
+import { studyContact } from './legalDocuments';
+const DashboardPage = lazy(() =>
+  import('./DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const AdminPage = lazy(() => import('./AdminPage').then((m) => ({ default: m.AdminPage })));
 export function HomePage() {
   const { user, loading } = useAuth();
-  const [health, setHealth] = useState<HealthResponse>();
-  const [error, setError] = useState('');
-  useEffect(() => {
-    const controller = new AbortController();
-    getHealth(controller.signal)
-      .then(setHealth)
-      .catch(() => {
-        if (!controller.signal.aborted) setError('Не удалось связаться с API');
-      });
-    return () => controller.abort();
-  }, []);
+  if (loading)
+    return (
+      <WorkspaceLayout title="Главная">
+        <p role="status">Проверяем сессию…</p>
+      </WorkspaceLayout>
+    );
+  if (user?.mustChangePassword) return <Navigate replace to="/change-password" />;
+  if (user)
+    return ['PLATFORM_ADMIN', 'PLATFORM_SUPPORT'].includes(user.role) ? (
+      <AdminPage />
+    ) : (
+      <DashboardPage user={user} />
+    );
   return (
-    <WorkspaceLayout title="Главная">
-      <div className="workspace-intro">
-        <h2>
-          {user?.firstName
-            ? `Здравствуйте, ${user.firstName}`
-            : 'Платформа технической поддержки InSource'}
-        </h2>
-        {!loading && (
-          <ul className="workspace-grid">
-            {user && !user.mustChangePassword ? (
-              <>
-                <li>
-                  <Link className="workspace-tile" to="/tickets">
-                    <WorkspaceIcon name="tickets" />
-                    <strong>Тикеты</strong>
-                    <span>Просмотр и работа с обращениями</span>
-                  </Link>
-                </li>
-                {!['PLATFORM_ADMIN', 'PLATFORM_SUPPORT'].includes(user.role) && (
-                  <li>
-                    <Link className="workspace-tile" to="/organizations">
-                      <WorkspaceIcon name="organization" />
-                      <strong>Организации</strong>
-                      <span>Профили и настройки</span>
-                    </Link>
-                  </li>
-                )}
-                <li>
-                  <Link className="workspace-tile" to="/profile">
-                    <WorkspaceIcon name="person" />
-                    <strong>Мой профиль</strong>
-                    <span>Данные аккаунта и безопасность</span>
-                  </Link>
-                </li>
-              </>
-            ) : (
-              <>
-                <li>
-                  <Link className="workspace-tile" to={user ? '/change-password' : '/login'}>
-                    <WorkspaceIcon name="person" />
-                    <strong>{user ? 'Изменить пароль' : 'Войти в InSource'}</strong>
-                  </Link>
-                </li>
-                <li>
-                  <Link className="workspace-tile" to="/tariffs">
-                    <WorkspaceIcon name="tariffs" />
-                    <strong>Посмотреть тарифы</strong>
-                  </Link>
-                </li>
-              </>
-            )}
-          </ul>
-        )}
-      </div>
-      <section className="workspace-panel" aria-live="polite">
-        <h2>Состояние приложения</h2>
-        {error ? (
-          <p role="alert">{error}</p>
-        ) : !health ? (
-          <p>Проверка соединения…</p>
-        ) : (
-          <>
-            <p>
-              Backend <StatusBadge ok={health.status === 'ok'} />
-            </p>
-            <p>
-              MySQL <StatusBadge ok={health.dependencies.mysql} />
-            </p>
-            <p>
-              Redis <StatusBadge ok={health.dependencies.redis} />
-            </p>
-          </>
-        )}
+    <WorkspaceLayout
+      title="Поддержка вашей организации"
+      sidebar={false}
+      variant="wide"
+      footer={
+        <footer className="workspace-contact public-footer" role="contentinfo">
+          <small>© InSource 2026</small>
+          <div className="public-footer-links">
+            <a href={`mailto:${studyContact.email}`}>{studyContact.email}</a>
+            <nav aria-label="Документы InSource">
+              <Link to="/privacy">Политика конфиденциальности</Link>
+              <Link to="/terms">Пользовательское соглашение</Link>
+              <Link to="/personal-data-consent">Согласие на обработку персональных данных</Link>
+            </nav>
+          </div>
+        </footer>
+      }
+    >
+      <p className="public-intro">Обращения, переписка и работа команды — в InSource.</p>
+      <TariffCatalog />
+      <section className="public-about" aria-labelledby="about-title">
+        <h2 id="about-title">О нас</h2>
+        <p>
+          InSource — платформа для взаимодействия клиентов и обслуживающих организаций. Клиенты
+          создают обращения и общаются с исполнителями, сотрудники ведут работу по тикетам, а
+          директор управляет командой и контролирует результат. История переписки и файлы остаются в
+          одном месте.
+        </p>
       </section>
     </WorkspaceLayout>
   );

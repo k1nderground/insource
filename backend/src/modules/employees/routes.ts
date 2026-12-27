@@ -19,7 +19,7 @@ export async function registerEmployeeRoutes(app: FastifyInstance, r: Organizati
       throw new AppError(429, 'TOO_MANY_REQUESTS', 'Try later');
     const input = parse(employeeClaimSchema, req.body);
     try {
-      await r.employees.claim(input.token, input.email);
+      await r.employees.claim(input.token, input.email, input.legalAcceptance.version);
     } catch (error) {
       if ((error as { code?: string }).code !== 'ER_DUP_ENTRY') throw error;
     }

@@ -16,9 +16,11 @@ test('administrator creates and downloads an organization export through Nginx',
     '/admin/exports',
     /\/admin\/exports$/,
   );
-  await page.getByLabel('Организация (UUID)').fill(fixture.organizationId);
-  await page.getByLabel('Основание', { exact: true }).fill('Isolated browser export verification');
   await page.getByRole('button', { name: 'Создать экспорт', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Создать экспорт', exact: true });
+  await form.getByLabel('Организация (UUID)').fill(fixture.organizationId);
+  await form.getByLabel('Основание', { exact: true }).fill('Isolated browser export verification');
+  await form.getByRole('button', { name: 'Создать экспорт', exact: true }).click();
   const download = page.getByRole('button', { name: 'Скачать Данные.xlsx' }).first();
   await expect(download).toBeVisible({ timeout: 65000 });
   const downloaded = page.waitForEvent('download');

@@ -14,6 +14,11 @@ const envSchema = z.object({
         .map((s) => s.trim())
         .filter(Boolean),
     ),
+  PAYMENT_SIMULATION: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  PAYMENT_SIMULATION_PUBLIC_URL: z.url().optional(),
   AUTH_APP_URL: z.url().default('http://localhost:5173'),
   AUTH_COOKIE_NAME: z
     .string()

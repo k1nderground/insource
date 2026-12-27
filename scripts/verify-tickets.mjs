@@ -120,6 +120,12 @@ async function token(email, page) {
 }
 async function activate(browser, email) {
   const r = await browser.mutate('POST', '/auth/activation', {
+    legalAcceptance: {
+      version: '1.0',
+      personalDataConsent: true,
+      termsAccepted: true,
+      privacyAcknowledged: true,
+    },
     token: await token(email, 'activate'),
     firstName: 'E2E User',
     password: PASSWORD,
@@ -164,7 +170,18 @@ async function organization(label, count) {
     const email = `ticket-employee-${randomUUID()}@identity.test`,
       browser = new Browser();
     assert.equal(
-      (await browser.mutate('POST', '/employees/claim', { token: link, email })).status,
+      (
+        await browser.mutate('POST', '/employees/claim', {
+          legalAcceptance: {
+            version: '1.0',
+            personalDataConsent: true,
+            termsAccepted: true,
+            privacyAcknowledged: true,
+          },
+          token: link,
+          email,
+        })
+      ).status,
       202,
     );
     await activate(browser, email);
@@ -197,6 +214,12 @@ try {
   assert.equal(
     (
       await client.mutate('POST', '/clients/register', {
+        legalAcceptance: {
+          version: '1.0',
+          personalDataConsent: true,
+          termsAccepted: true,
+          privacyAcknowledged: true,
+        },
         code: a.code,
         email: clientEmail,
         password: PASSWORD,

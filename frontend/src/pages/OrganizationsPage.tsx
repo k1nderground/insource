@@ -1,6 +1,7 @@
+import { ActionForm } from '../components/Ui';
 import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import type { OrganizationView, OwnConnectionView } from '@insource/shared';
 import { api, errorMessage } from '../api/client';
 import { useAuth } from '../features/auth/AuthProvider';
@@ -68,6 +69,23 @@ export function OrganizationsPage() {
       setBusy(false);
     }
   }
+  if (user?.role === 'ORG_DIRECTOR' || user?.role === 'ORG_EMPLOYEE') {
+    const own = rows.find(
+      (o) => o.access === (user.role === 'ORG_DIRECTOR' ? 'DIRECTOR' : 'EMPLOYEE'),
+    );
+    if (own) return <Navigate replace to={`/organizations/${own.id}`} />;
+    return (
+      <WorkspaceLayout title="Организация">
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : (
+          <p role="status">
+            {loading ? 'Загрузка организации…' : 'Вы пока не подключены к организации.'}
+          </p>
+        )}
+      </WorkspaceLayout>
+    );
+  }
   return (
     <WorkspaceLayout title="Мои организации">
       <p>Выберите организацию для дальнейшей работы.</p>
@@ -102,13 +120,13 @@ export function OrganizationsPage() {
       {loading && <p role="status">Загружаем организации…</p>}
       {!loading && !error && !rows.length && <p>Доступных организаций пока нет.</p>}
       {user?.role === 'CLIENT' && (
-        <form onSubmit={connect}>
+        <ActionForm title="Подключить организацию" onSubmit={connect}>
           <label>
             Подключить организацию по коду
             <input name="code" required maxLength={43} />
           </label>
           <button disabled={busy || user.readOnly}>Подключить</button>
-        </form>
+        </ActionForm>
       )}
     </WorkspaceLayout>
   );

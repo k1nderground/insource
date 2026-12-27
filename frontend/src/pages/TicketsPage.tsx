@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import type { TicketPage, OrganizationView, CategoryView } from '@insource/shared';
 import {
   ticketPriorities,
@@ -17,6 +17,7 @@ export function TicketsPage() {
     { user } = useAuth();
   const [loaded, setLoaded] = useState<{ query: string; data: TicketPage }>(),
     [organizations, setOrganizations] = useState<OrganizationView[]>([]),
+    [organizationsLoading, setOrganizationsLoading] = useState(true),
     [error, setError] = useState(''),
     [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState<CategoryView[]>([]);
@@ -34,6 +35,9 @@ export function TicketsPage() {
       })
       .catch((e) => {
         if (active) setError(errorMessage(e));
+      })
+      .finally(() => {
+        if (active) setOrganizationsLoading(false);
       });
     return () => {
       active = false;
@@ -113,6 +117,29 @@ export function TicketsPage() {
     setLoading(true);
     setParams(next);
   }
+  if (staff && !organizationId) {
+    const own = organizations.find(
+      (o) => o.access === (user?.role === 'ORG_DIRECTOR' ? 'DIRECTOR' : 'EMPLOYEE'),
+    );
+    if (own) {
+      const filters = new URLSearchParams(params);
+      filters.delete('organizationId');
+      return <Navigate replace to={`/organizations/${own.id}/tickets?${filters}`} />;
+    }
+    return (
+      <WorkspaceLayout title="Тикеты">
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : (
+          <p role="status">
+            {organizationsLoading
+              ? 'Загрузка тикетов организации…'
+              : 'Вы пока не подключены к организации.'}
+          </p>
+        )}
+      </WorkspaceLayout>
+    );
+  }
   return (
     <WorkspaceLayout
       variant="wide"
@@ -125,20 +152,6 @@ export function TicketsPage() {
         )
       }
     >
-      {staff && !organizationId && (
-        <>
-          <h2>Выберите организацию</h2>
-          <ul className="workspace-grid">
-            {organizations.map((o) => (
-              <li key={o.id}>
-                <Link className="workspace-tile" to={`/organizations/${o.id}/tickets`}>
-                  {o.name}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
       {(!staff || organizationId) && (
         <>
           <nav className="ticket-views" aria-label="Подборки тикетов">
@@ -252,14 +265,6 @@ export function TicketsPage() {
                         {ticketPriorityLabels[p]}
                       </option>
                     ))}
-                  </select>
-                </label>
-                <label>
-                  Тип
-                  <select name="ticketType" defaultValue={params.get('ticketType') || ''}>
-                    <option value="">Все</option>
-                    <option value="ORGANIZATION">Конкретная организация</option>
-                    <option value="COMMON">Общий тикет</option>
                   </select>
                 </label>
                 <label>
